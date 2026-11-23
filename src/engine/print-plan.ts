@@ -23,14 +23,14 @@ export interface Plate {
   minDot?: number
 }
 
-/** One physical screen: 1 plate normally, or 2 when ganging. */
+/** One physical screen: 1 plate normally, or 2–4 when ganging. */
 export interface ScreenPlan {
   plates: Plate[]
   frame: ShopFrame | null
   /** One mesh for the whole screen (finest its plates need, so all hold). */
   mesh: number
-  /** True when the screen carries two images side-by-side (ganged). */
-  twoUp: boolean
+  /** How many images the screen carries (1, or 2–4 when ganged). */
+  nUp: number
   warnings: string[]
 }
 
@@ -151,19 +151,24 @@ function meshCapable(f: ShopFrame, plates: Plate[]): boolean {
   return maxMesh(f) >= need
 }
 
-const TWO_UP_GAP_IN = 1.5
+const GANG_GAP_IN = 1.5
 
-function fitsOneUp(f: ShopFrame, pw: number, ph: number, clr: number): boolean {
+/**
+ * Can n copies of a pw×ph film fit on the frame, laid out in any cols×rows
+ * grid (cols·rows ≥ n) with a gap between images, in either orientation?
+ */
+export function fitsNUp(f: ShopFrame, pw: number, ph: number, clr: number, n: number): boolean {
   const u = usable(f, clr)
-  return fitsRect(pw, ph, u.short, u.long)
-}
-
-function fitsTwoUp(f: ShopFrame, pw: number, ph: number, clr: number): boolean {
-  const u = usable(f, clr)
-  return (
-    (2 * pw + TWO_UP_GAP_IN <= u.long && ph <= u.short) ||
-    (2 * ph + TWO_UP_GAP_IN <= u.long && pw <= u.short)
-  )
+  if (n <= 1) return fitsRect(pw, ph, u.short, u.long)
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols)
+    for (const [w, h] of [[pw, ph], [ph, pw]]) {
+      const gw = cols * w + (cols - 1) * GANG_GAP_IN
+      const gh = rows * h + (rows - 1) * GANG_GAP_IN
+      if (fitsRect(gw, gh, u.short, u.long)) return true
+    }
+  }
+  return false
 }
 
 /** The mesh a plate ideally wants (before snapping to a frame's stock). */
@@ -173,13 +178,12 @@ function idealMesh(p: Plate): number {
   return 230
 }
 
-/** Build a screen for the given plates (1, or 2 when ganged). */
+/** Build a screen for the given plates (1, or 2–4 when ganged). */
 function buildScreen(
-  sp: Plate[], frames: ShopFrame[], pw: number, ph: number, clr: number, twoUp: boolean,
+  sp: Plate[], frames: ShopFrame[], pw: number, ph: number, clr: number,
 ): ScreenPlan {
-  const frame = frames.find((f) =>
-    (twoUp ? fitsTwoUp(f, pw, ph, clr) : fitsOneUp(f, pw, ph, clr)) && meshCapable(f, sp),
-  ) ?? null
+  const nUp = sp.length
+  const frame = frames.find((f) => fitsNUp(f, pw, ph, clr, nUp) && meshCapable(f, sp)) ?? null
   const meshFrame = frame ?? frames[frames.length - 1] ?? null
   // One mesh per screen = the finest any of its plates needs, so all hold.
   const mesh = meshFrame ? sp.reduce((mx, p) => Math.max(mx, suggestMesh(p, meshFrame.meshes)), 0) : 0
@@ -200,16 +204,19 @@ function buildScreen(
     }
   }
   if (!frame) {
-    warnings.push(twoUp
-      ? 'No screen fits two images side-by-side — turn off ganging or size up'
+    warnings.push(nUp > 1
+      ? `No screen fits ${nUp} images — gang fewer plates or size up`
       : 'Larger than any configured screen — size up or reduce output')
   }
-  return { plates: sp, frame, mesh, twoUp, warnings }
+  return { plates: sp, frame, mesh, nUp, warnings }
 }
 
 export function planScreens(
-  plates: Plate[], output: OutputSettings, profile: ShopProfile, gang: boolean,
+  plates: Plate[], output: OutputSettings, profile: ShopProfile,
+  /** Plates per screen: 1 = no ganging, 2–4 = gang that many. */
+  perScreen: number,
 ): PrintPlan {
+  const n = Math.max(1, Math.min(4, Math.round(perScreen)))
   // The screen must hold the whole film positive — image + margins + the
   // crop/registration-mark strip — i.e. the full output page (the same total
   // shown as "Output: W × H" in the Output panel), not just the image.
@@ -223,24 +230,26 @@ export function planScreens(
 
   const screens: ScreenPlan[] = []
 
-  if (!gang) {
-    for (const p of plates) screens.push(buildScreen([p], frames, pw, ph, clr, false))
+  if (n === 1) {
+    for (const p of plates) screens.push(buildScreen([p], frames, pw, ph, clr))
   } else {
     // Underbase / mask-stroke get their own screens (special ink & mesh).
     const isSolo = (p: Plate) => p.kind === 'underbase' || p.kind === 'stroke'
     const gangable = plates.filter((p) => !isSolo(p))
-    const S = Math.ceil(gangable.length / 2)
+    const S = Math.ceil(gangable.length / n)
     // Underbase first (prints first).
     for (const p of plates.filter((p) => p.kind === 'underbase')) {
-      screens.push(buildScreen([p], frames, pw, ph, clr, false))
+      screens.push(buildScreen([p], frames, pw, ph, clr))
     }
-    // Pair plate k with plate k+S so consecutive colors land on different screens.
+    // Screen k carries plates k, k+S, k+2S… so consecutive colors land on
+    // different screens and each screen rests between its runs.
     for (let k = 0; k < S; k++) {
-      const pair = [gangable[k], gangable[k + S]].filter(Boolean) as Plate[]
-      screens.push(buildScreen(pair, frames, pw, ph, clr, pair.length > 1))
+      const group: Plate[] = []
+      for (let j = 0; j < n; j++) if (gangable[k + j * S]) group.push(gangable[k + j * S])
+      screens.push(buildScreen(group, frames, pw, ph, clr))
     }
     for (const p of plates.filter((p) => p.kind === 'stroke')) {
-      screens.push(buildScreen([p], frames, pw, ph, clr, false))
+      screens.push(buildScreen([p], frames, pw, ph, clr))
     }
   }
 

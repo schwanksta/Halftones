@@ -532,12 +532,14 @@ export interface ShopProfile {
    */
   edgeClearanceIn: number
   /**
-   * Gang two different plates onto one screen (side by side) to halve the
-   * screen count. Plates are paired so consecutive print colors land on
-   * different screens (1&3 on one, 2&4 on another) — each screen rests between
-   * its two runs. Underbase / mask-stroke stay on their own screens.
+   * Gang several different plates onto one screen to cut the screen count.
+   * Plates are spread so consecutive print colors land on different screens
+   * (1&3 on one, 2&4 on another) — each screen rests between its runs.
+   * Underbase / mask-stroke stay on their own screens.
    */
   gangPerScreen?: boolean
+  /** Plates per screen when ganging (2–4). Missing = 2. */
+  gangCount?: 2 | 3 | 4
 }
 
 export const DEFAULT_SHOP_PROFILE: ShopProfile = {

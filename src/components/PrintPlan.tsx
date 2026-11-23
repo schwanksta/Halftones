@@ -6,6 +6,7 @@ import {
 import { platform } from '../platform'
 import { derivePlates, planScreens } from '../engine/print-plan'
 import { ToggleRow, Note } from './ui/rows'
+import { Segmented } from './ui/Segmented'
 
 interface Props {
   halftoneSettings: HalftoneSettings
@@ -45,7 +46,7 @@ export function PrintPlan({
 
   const plan = useMemo(() => {
     const plates = derivePlates(halftoneSettings.colorMode, halftoneSettings, spotSettings, cmykSettings, maskSettings)
-    return planScreens(plates, outputSettings, profile, profile.gangPerScreen ?? false)
+    return planScreens(plates, outputSettings, profile, profile.gangPerScreen ? (profile.gangCount ?? 2) : 1)
   }, [halftoneSettings, spotSettings, cmykSettings, maskSettings, outputSettings, profile])
 
   // ── Editor mutations ──────────────────────────────────────────────────────
@@ -70,12 +71,25 @@ export function PrintPlan({
   return (
     <>
       <ToggleRow
-        label="Gang 2 plates per screen"
-        title="Burn two different plates on one screen (side by side) to halve the screen count. Plates are paired so consecutive print colors are on different screens (1&3 on one, 2&4 on another) — each screen rests between runs. Underbase / mask-stroke stay on their own screens."
+        label="Gang plates per screen"
+        title="Burn several different plates on one screen to cut the screen count. Plates are spread so consecutive print colors are on different screens (1&3 on one, 2&4 on another) — each screen rests between runs. Underbase / mask-stroke stay on their own screens."
         checked={profile.gangPerScreen ?? false}
         onChange={(gangPerScreen) => update({ ...profile, gangPerScreen })}
         disabled={disabled}
       />
+      {profile.gangPerScreen && (
+        <div className="control-row control-row--inline">
+          <span className="control-row__label">Plates per screen</span>
+          <Segmented
+            size="sm"
+            fill={false}
+            options={[2, 3, 4].map((v) => ({ value: v as 2 | 3 | 4, label: String(v) }))}
+            value={profile.gangCount ?? 2}
+            onChange={(gangCount) => update({ ...profile, gangCount })}
+            disabled={disabled}
+          />
+        </div>
+      )}
 
       {disabled ? (
         <Note>Load an image to see the recommended screens and mesh.</Note>
