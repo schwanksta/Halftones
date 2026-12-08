@@ -227,7 +227,7 @@ src/
 
 ### Layer Edit Mode
 - Brush paint/erase edits a spot color's **ownership**, not its rendered plate. Per-color RGBA canvases (`EditMasks`, at transformed-image dims: transparent = untouched, black = force ink, white = force paper) are applied to `SpotLabelData` via `applyLabelEdits()` before separation feeds channels/underbase/key knockout/build-up — so edits survive LPI/angle/threshold/trap changes
-- `transformKeyOf(transformSettings)` stamps the crop/rotation geometry the edits were painted against; if it no longer matches, edits are ignored (preview) rather than misaligned. Saved as `layerEditsKey` in `.halftones`
+- `transformKeyOf(transformSettings)` stamps the crop/rotation geometry **per color** (`EditMaskKeys`, stamped on that color's first stroke); a color whose stamp no longer matches is ignored (`activeEditMasks()`) rather than misaligned — other colors keep working. Saved as `layerEditsKeys` in `.halftones`; legacy single `layerEditsKey` files are migrated on load by matching each mask's pixel size (`migrateLegacyEditKeys`)
 - Key plate erase uses the reserved id `KEY_EDIT_ID = '__key__'`
 - Edit canvases are mutated in place during a stroke; `editsVersion` is bumped to invalidate memos/redraw
 

@@ -26,6 +26,68 @@ export function transformKeyOf(t: ImageTransformSettings): string {
 }
 
 /**
+ * Per-color geometry stamps: colorId → transformKeyOf() at the time that
+ * color's mask was first painted. Per color (not one global stamp) because
+ * layers get painted at different times — a single stamp from the first mask
+ * would wrongly flag every later layer painted at a different crop.
+ */
+export type EditMaskKeys = Record<string, string>
+
+/** The masks whose stamp matches the current geometry (a mask with no stamp counts as current). */
+export function activeEditMasks(masks: EditMasks, keys: EditMaskKeys, t: ImageTransformSettings): EditMasks {
+  const cur = transformKeyOf(t)
+  const out: EditMasks = new Map()
+  for (const [id, canvas] of masks) {
+    const k = keys[id]
+    if (k === undefined || k === cur) out.set(id, canvas)
+  }
+  return out
+}
+
+/** Transformed-image dims for a transformKeyOf() string — mirrors rotateImageData + cropImageData. */
+export function dimsForTransformKey(srcW: number, srcH: number, key: string): { width: number; height: number } | null {
+  const [rot, l, r, t, b] = key.split('|').map(Number)
+  if ([rot, l, r, t, b].some((n) => !Number.isFinite(n))) return null
+  let w = srcW, h = srcH
+  if (rot !== 0) {
+    const rad = (rot * Math.PI) / 180
+    const cos = Math.abs(Math.cos(rad)), sin = Math.abs(Math.sin(rad))
+    ;[w, h] = [Math.round(srcW * cos + srcH * sin), Math.round(srcW * sin + srcH * cos)]
+  }
+  if (l > 0 || r > 0 || t > 0 || b > 0) {
+    const x0 = Math.round(l * w), y0 = Math.round(t * h)
+    const x1 = w - Math.round(r * w), y1 = h - Math.round(b * h)
+    ;[w, h] = [Math.max(1, x1 - x0), Math.max(1, y1 - y0)]
+  }
+  return { width: w, height: h }
+}
+
+/**
+ * Old files stored ONE stamp for all masks, taken from whichever was painted
+ * first — so masks painted later at another crop carry the wrong stamp. Infer
+ * each mask's stamp from its pixel size: the legacy stamp if it fits, else the
+ * uncropped geometry at the same rotation, else the project's current
+ * geometry; if nothing fits, keep the legacy stamp (stays flagged stale).
+ */
+export function migrateLegacyEditKeys(
+  masks: { id: string; width: number; height: number }[],
+  legacyKey: string, srcW: number, srcH: number, currentKey: string,
+): EditMaskKeys {
+  const rot = legacyKey.split('|')[0]
+  const curRot = currentKey.split('|')[0]
+  const candidates = [legacyKey, `${rot}|0|0|0|0`, currentKey, `${curRot}|0|0|0|0`]
+  const out: EditMaskKeys = {}
+  for (const m of masks) {
+    const hit = candidates.find((k) => {
+      const d = dimsForTransformKey(srcW, srcH, k)
+      return d && d.width === m.width && d.height === m.height
+    })
+    out[m.id] = hit ?? legacyKey
+  }
+  return out
+}
+
+/**
  * Apply edit masks to a label field. Returns a NEW SpotLabelData (never
  * mutates the input — it's memoized upstream). Masks whose dimensions don't
  * match the label field, or whose color id is background-type/deleted, are

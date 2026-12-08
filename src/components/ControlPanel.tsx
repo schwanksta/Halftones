@@ -36,7 +36,7 @@ interface Props {
   onToggleEdit: (colorId: string) => void
   hasEdits: (colorId: string) => boolean
   onClearEdits: (colorId: string) => void
-  editsStale: boolean
+  editsStale: (colorId: string) => boolean
 }
 
 const MODES: { value: ColorMode; label: string; title: string }[] = [

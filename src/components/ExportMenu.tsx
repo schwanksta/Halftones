@@ -5,7 +5,7 @@ import {
   MaskSettings, MaskImage,
 } from '../types'
 import { exportPNG, exportChannelPNGs, exportPDF, exportColorProof } from '../engine/export'
-import { EditMasks } from '../engine/layer-edits'
+import { EditMasks, type EditMaskKeys } from '../engine/layer-edits'
 import { Popover } from './ui/Popover'
 import { ToggleRow } from './ui/rows'
 
@@ -24,14 +24,14 @@ interface Props {
   /** Layer edit masks (layer edit mode) — read at click time so exports match the preview. */
   editMasks?: EditMasks
   /** transformKeyOf() geometry the masks were painted at. */
-  editMasksKey?: string | null
+  editMasksKeys?: EditMaskKeys
 }
 
 /** One Export button: every format, with the PDF options next to the PDF export. */
 export function ExportMenu({
   source, transformSettings, halftoneSettings,
   cmykSettings, spotSettings, outputSettings, onOutputChange, projectName,
-  mask, maskSettings, editMasks, editMasksKey,
+  mask, maskSettings, editMasks, editMasksKeys,
 }: Props) {
   const [exporting, setExporting] = useState<string | null>(null)
 
@@ -48,7 +48,7 @@ export function ExportMenu({
     mask: mask ?? null,
     maskSettings,
     editMasks,
-    editMasksKey,
+    editMasksKeys,
   }
 
   const handleExport = async (format: string, fn: () => Promise<void>) => {

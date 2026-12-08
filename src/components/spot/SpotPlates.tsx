@@ -26,8 +26,8 @@ interface Props {
   onToggleEdit: (colorId: string) => void
   hasEdits: (colorId: string) => boolean
   onClearEdits: (colorId: string) => void
-  /** True when edits exist but were painted at a crop/rotation that no longer matches. */
-  editsStale: boolean
+  /** True when a color's edits were painted at a crop/rotation that no longer matches. */
+  editsStale: (colorId: string) => boolean
 }
 
 const RENDER_MODES: { value: RenderMode; label: string }[] = [
@@ -215,7 +215,7 @@ export function SpotPlates({
           onToggleEdit={() => onToggleEdit(color.id)}
           hasEdits={hasEdits(color.id)}
           onClearEdits={() => onClearEdits(color.id)}
-          editsStale={editsStale}
+          editsStale={editsStale(color.id)}
         />
       ))}
 
@@ -230,7 +230,7 @@ export function SpotPlates({
         onToggleEdit={() => onToggleEdit(KEY_EDIT_ID)}
         hasEdits={hasEdits(KEY_EDIT_ID)}
         onClearEdits={() => onClearEdits(KEY_EDIT_ID)}
-        editsStale={editsStale}
+        editsStale={editsStale(KEY_EDIT_ID)}
       />
 
       <div style={{ marginTop: 10 }}>

@@ -9,7 +9,7 @@ import { renderStipple } from '../engine/stipple'
 import { renderFlat, computeSpotLabels, buildSpotChannels, buildUnderbaseChannel, boostSaturation, resolveMergeTarget, buildOwnershipMask } from '../engine/spot-separation'
 import { computeEdgeMask, computeAlphaBoundaryMask, applyEdgeMaskToCanvas } from '../engine/edge'
 import { buildKeyPlateCanvas } from '../engine/key-plate'
-import { EditMasks, applyLabelEdits, transformKeyOf, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
+import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
 import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
 import { separateChannels, compositeChannels } from '../engine/cmyk'
@@ -34,8 +34,8 @@ interface PreviewOptions {
   maskSettings?: MaskSettings
   /** Layer edit mode — per-color paint/erase masks applied to the label field before separation. */
   editMasks?: EditMasks
-  /** The transformKeyOf() the masks were painted at — edits are skipped if this no longer matches. */
-  editMasksKey?: string | null
+  /** Per-color transformKeyOf() stamps — a color's edits are skipped if its stamp no longer matches. */
+  editMasksKeys?: EditMaskKeys
   /** When set, the render isolates this color's plate (black-on-white) and hides everything else. */
   editingColorId?: string | null
   /** Bumped on every paint stroke to force memo/effect re-evaluation (masks are mutated in place). */
@@ -110,7 +110,7 @@ export function useHalftonePreview(
     source, transformSettings, halftoneSettings,
     cmykSettings, spotSettings, channelView, outputSettings, viewport,
     mask, maskSettings,
-    editMasks, editMasksKey, editingColorId, editsVersion,
+    editMasks, editMasksKeys, editingColorId, editsVersion,
   } = options
   const rafRef = useRef(0)
 
@@ -193,12 +193,13 @@ export function useHalftonePreview(
   const editedLabels = useMemo(() => {
     if (!spotLabels) return null
     if (!editMasks || editMasks.size === 0) return spotLabels
-    if (editMasksKey && editMasksKey !== transformKeyOf(transformSettings)) return spotLabels
-    return applyLabelEdits(spotLabels, editMasks, spotSettings.colors, {
+    const live = activeEditMasks(editMasks, editMasksKeys ?? {}, transformSettings)
+    if (live.size === 0) return spotLabels
+    return applyLabelEdits(spotLabels, live, spotSettings.colors, {
       mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spotLabels, editMasks, editMasksKey, editsVersion, transformSettings, spotSettings.colors,
+  }, [spotLabels, editMasks, editMasksKeys, editsVersion, transformSettings, spotSettings.colors,
       spotSettings.separationMode, spotSettings.manualOrder])
 
   // Mosaic: quantize the (edited) partition to a tile grid. Downstream of
@@ -302,10 +303,9 @@ export function useHalftonePreview(
   const keyEraseCanvas = useMemo(() => {
     if (halftoneSettings.colorMode !== 'spot' || !spotSettings.key?.enabled) return null
     if (!editMasks || editMasks.size === 0) return null
-    if (editMasksKey && editMasksKey !== transformKeyOf(transformSettings)) return null
-    return keyEraseKnockoutCanvas(editMasks)
+    return keyEraseKnockoutCanvas(activeEditMasks(editMasks, editMasksKeys ?? {}, transformSettings))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [halftoneSettings.colorMode, spotSettings.key, editMasks, editsVersion, editMasksKey, transformSettings])
+  }, [halftoneSettings.colorMode, spotSettings.key, editMasks, editsVersion, editMasksKeys, transformSettings])
 
   // ── Spot channel canvases ──────────────────────────────────────────────────
   //
@@ -836,7 +836,7 @@ export function useHalftonePreview(
     }
 
     ctx.restore()
-  // editMasks/editMasksKey/editsVersion aren't read here, but edit canvases are mutated
+  // editMasks/editMasksKeys/editsVersion aren't read here, but edit canvases are mutated
   // in place, so they're kept as explicit redraw triggers.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -846,7 +846,7 @@ export function useHalftonePreview(
     spotChannelCanvases, flatVectorPaths, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
     keyDotsKnockoutCanvas, keyStrokeKnockoutCanvas, keyEraseCanvas,
     maskOverlayCanvas, maskStrokeCanvas,
-    editingColorId, editMasks, editMasksKey, editsVersion,
+    editingColorId, editMasks, editMasksKeys, editsVersion,
     halftoneSettings, cmykSettings, channelView, outputSettings, viewport,
   ])
 

@@ -95,9 +95,11 @@ export interface ProjectFile {
    */
   layerEdits?: { colorId: string; bytes: Uint8Array }[]
   /**
-   * The transformKeyOf() geometry signature the edits above were painted
-   * against — used to detect a crop/rotation change that would misalign them.
+   * Per-color transformKeyOf() geometry each edit mask was painted against —
+   * used to detect a crop/rotation change that would misalign it.
    */
+  layerEditsKeys?: Record<string, string>
+  /** Legacy (pre per-color stamps): one stamp for all masks. Read-only. */
   layerEditsKey?: string
 }
 

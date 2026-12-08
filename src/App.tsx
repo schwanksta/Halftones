@@ -12,7 +12,7 @@ import { useAppShell } from './hooks/useAppShell'
 import { useUndoHistory } from './hooks/useUndoHistory'
 import { platform, isTauri } from './platform'
 import { applyTransforms } from './engine/transform'
-import { EditMasks, transformKeyOf, KEY_EDIT_ID } from './engine/layer-edits'
+import { EditMasks, EditMaskKeys, transformKeyOf, KEY_EDIT_ID } from './engine/layer-edits'
 import {
   SourceImage,
   HalftoneSettings,
@@ -79,6 +79,13 @@ function fitToPaper(
   }
 }
 
+function withoutKey(keys: EditMaskKeys, id: string): EditMaskKeys {
+  if (!(id in keys)) return keys
+  const rest = { ...keys }
+  delete rest[id]
+  return rest
+}
+
 function App() {
   const [projectName, setProjectName] = useState('untitled')
   const [source, setSource] = useState<SourceImage | null>(null)
@@ -116,9 +123,9 @@ function App() {
   const [editingColorId, setEditingColorId] = useState<string | null>(null)
   const [editBrushPx, setEditBrushPx] = useState(24)
   const [editErase, setEditErase] = useState(false)
-  // The transformKeyOf() the masks were painted against; stamped on the first
-  // edit and compared against the live transform to detect staleness.
-  const [editMasksKey, setEditMasksKey] = useState<string | null>(null)
+  // Per-color transformKeyOf() each mask was painted against; stamped on that
+  // color's first edit and compared against the live transform to detect staleness.
+  const [editMasksKeys, setEditMasksKeys] = useState<EditMaskKeys>({})
 
   // Stroke undo/redo for the current edit session — wiped when edit mode is
   // exited or switched to another layer. Each entry holds only the pixels
@@ -140,9 +147,9 @@ function App() {
   }, [editingColorId])
 
   /** Replace the layer-edit masks wholesale (project load) — mirrors setMask. */
-  const setLayerEdits = useCallback((masks: EditMasks, key: string | null) => {
+  const setLayerEdits = useCallback((masks: EditMasks, keys: EditMaskKeys) => {
     editMasksRef.current = masks
-    setEditMasksKey(key)
+    setEditMasksKeys(keys)
     setEditsVersion((v) => v + 1)
   }, [])
 
@@ -315,7 +322,7 @@ function App() {
     mask,
     setMask,
     editMasks: editMasksRef.current,
-    editMasksKey,
+    editMasksKeys,
     setLayerEdits,
     replaceSource: handleReplaceSource,
   })
@@ -504,10 +511,11 @@ function App() {
       ctx.stroke()
     }
 
-    // Stamp the geometry signature on the first edit only — later edits keep
-    // painting into the same space until the user clears or the crop/rotation
-    // changes underneath them (which the UI flags as stale, see editsStale).
-    setEditMasksKey((prev) => prev ?? transformKeyOf(transformSettings))
+    // Stamp the geometry signature on this color's first edit only — later
+    // edits keep painting into the same space until the user clears or the
+    // crop/rotation changes underneath them (flagged stale, see isEditsStale).
+    const colorId = editingColorId
+    setEditMasksKeys((prev) => colorId in prev ? prev : { ...prev, [colorId]: transformKeyOf(transformSettings) })
     setEditsVersion((v) => v + 1)
     markDirty()
   }, [transformedImageData, editingColorId, transformSettings, markDirty])
@@ -515,7 +523,7 @@ function App() {
   /** Discard a color's paint/erase edits entirely (the escape hatch — no undo for painting). */
   const clearLayerEdits = useCallback((colorId: string) => {
     if (!editMasksRef.current.delete(colorId)) return
-    if (editMasksRef.current.size === 0) setEditMasksKey(null)
+    setEditMasksKeys((prev) => withoutKey(prev, colorId))
     // Clearing is deliberate and confirmed; stroke history pointing at the
     // discarded mask would otherwise undo into a canvas nothing reads.
     strokeUndoRef.current = []
@@ -539,7 +547,7 @@ function App() {
     const masks = editMasksRef.current
     if (patch.createdMask && masks.get(patch.colorId) === patch.canvas) {
       masks.delete(patch.colorId)
-      if (masks.size === 0) setEditMasksKey(null)
+      setEditMasksKeys((prev) => withoutKey(prev, patch.colorId))
     }
     setEditsVersion((v) => v + 1)
     markDirty()
@@ -551,7 +559,7 @@ function App() {
     const masks = editMasksRef.current
     if (!masks.has(patch.colorId)) {
       masks.set(patch.colorId, patch.canvas)
-      setEditMasksKey((prev) => prev ?? transformKeyOf(transformSettings))
+      setEditMasksKeys((prev) => patch.colorId in prev ? prev : { ...prev, [patch.colorId]: transformKeyOf(transformSettings) })
     }
     strokeUndoRef.current.push(swapPatch(patch))
     setEditsVersion((v) => v + 1)
@@ -562,7 +570,11 @@ function App() {
 
   const hasLayerEdits = useCallback((colorId: string) => editMasksRef.current.has(colorId), [editsVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const editsStale = editMasksKey !== null && editMasksKey !== transformKeyOf(transformSettings)
+  const currentTransformKey = transformKeyOf(transformSettings)
+  const isEditsStale = useCallback((colorId: string) => {
+    const k = editMasksKeys[colorId]
+    return editMasksRef.current.has(colorId) && k !== undefined && k !== currentTransformKey
+  }, [editMasksKeys, currentTransformKey, editsVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleToggleEdit = useCallback((colorId: string) => {
     setEditingColorId((cur) => (cur === colorId ? null : colorId))
@@ -642,7 +654,7 @@ function App() {
           mask={mask}
           maskSettings={maskSettings}
           editMasks={editMasksRef.current}
-          editMasksKey={editMasksKey}
+          editMasksKeys={editMasksKeys}
         />
       </TopBar>
       <div className="main-area">
@@ -672,7 +684,7 @@ function App() {
           onToggleEdit={handleToggleEdit}
           hasEdits={hasLayerEdits}
           onClearEdits={clearLayerEdits}
-          editsStale={editsStale}
+          editsStale={isEditsStale}
         />
         <PreviewCanvas
           source={source}
@@ -694,9 +706,9 @@ function App() {
           editErase={editErase}
           onPaintStroke={handlePaintStroke}
           editMasks={editMasksRef.current}
-          editMasksKey={editMasksKey}
+          editMasksKeys={editMasksKeys}
           editsVersion={editsVersion}
-          editsStale={editsStale && editingColorId !== null && hasLayerEdits(editingColorId)}
+          editsStale={editingColorId !== null && isEditsStale(editingColorId)}
           onHalftoneChange={setHalftoneSettings}
           onSpotChange={setSpotSettings}
           onChannelViewChange={setChannelView}

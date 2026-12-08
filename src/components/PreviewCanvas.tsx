@@ -8,7 +8,7 @@ import { useHalftonePreview } from '../hooks/useHalftonePreview'
 import { useCanvasTransform } from '../hooks/useCanvasTransform'
 import { CropOverlay } from './CropOverlay'
 import { rgbToLab } from '../engine/spot-separation'
-import { KEY_EDIT_ID, type EditMasks } from '../engine/layer-edits'
+import { KEY_EDIT_ID, type EditMasks, type EditMaskKeys } from '../engine/layer-edits'
 import { CanvasViewBar } from './CanvasViewBar'
 import { CanvasEditBar } from './CanvasEditBar'
 
@@ -39,7 +39,7 @@ interface Props {
   /** Called once, on pointer-up, with the full stroke's source-space points. */
   onPaintStroke?: (pts: { x: number; y: number }[], brushPx: number, erase: boolean) => void
   editMasks?: EditMasks
-  editMasksKey?: string | null
+  editMasksKeys?: EditMaskKeys
   editsVersion?: number
   /** True when layer edits exist but were painted at a different crop/rotation. */
   editsStale?: boolean
@@ -60,7 +60,7 @@ export function PreviewCanvas({
   seedPickingActive, onSeedPick, transformedImageData,
   mask, maskSettings,
   editingColorId, editBrushPx, editErase, onPaintStroke,
-  editMasks, editMasksKey, editsVersion, editsStale,
+  editMasks, editMasksKeys, editsVersion, editsStale,
   onHalftoneChange, onSpotChange, onChannelViewChange,
   onBrushPxChange, onEraseChange, onExitEdit,
 }: Props) {
@@ -281,7 +281,7 @@ export function PreviewCanvas({
     mask: mask ?? null,
     maskSettings,
     editMasks,
-    editMasksKey,
+    editMasksKeys,
     editingColorId,
     editsVersion,
   })

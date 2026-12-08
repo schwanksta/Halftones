@@ -57,7 +57,7 @@ describe('pack/unpack .halftones', () => {
       mask: { bytes: bytes(4, 5), fileName: 'logo.svg' },
       thumbnail: bytes(6),
       layerEdits: [{ colorId: 'c1', bytes: bytes(7, 8) }, { colorId: 'c2', bytes: bytes(9) }],
-      layerEditsKey: 'geom-key',
+      layerEditsKeys: { c1: 'geom-a', c2: 'geom-b' },
     }
     const out = await unpackHalftonesFile(await packHalftonesFile(project))
 
@@ -67,7 +67,7 @@ describe('pack/unpack .halftones', () => {
     expect(out.mask).toEqual(project.mask)
     expect(out.thumbnail).toEqual(project.thumbnail)
     expect(out.layerEdits?.sort((a, b) => a.colorId.localeCompare(b.colorId))).toEqual(project.layerEdits)
-    expect(out.layerEditsKey).toBe('geom-key')
+    expect(out.layerEditsKeys).toEqual({ c1: 'geom-a', c2: 'geom-b' })
   })
 
   it('opens a v1 file with no mask and default mask settings', async () => {

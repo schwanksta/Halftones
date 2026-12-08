@@ -4,7 +4,7 @@ import { AllSettings, ProjectFile } from '../platform/types'
 import { SourceImage, DEFAULT_TRANSFORM_SETTINGS, DEFAULT_OUTPUT_SETTINGS, MaskImage } from '../types'
 import { loadMaskFromBytes } from '../engine/mask'
 import { generateThumbnail } from '../engine/export'
-import { EditMasks } from '../engine/layer-edits'
+import { EditMasks, EditMaskKeys, migrateLegacyEditKeys, transformKeyOf } from '../engine/layer-edits'
 
 /** Decode raw PNG bytes (a layer edit mask) into a canvas — same approach as decodeImageBytes below. */
 async function decodeMaskCanvas(bytes: Uint8Array): Promise<HTMLCanvasElement> {
@@ -70,9 +70,9 @@ interface AppShellDeps {
   /** Current layer-edit masks (layer edit mode) — included when packing a .halftones file. */
   editMasks: EditMasks
   /** The transformKeyOf() geometry the current edit masks were painted against. */
-  editMasksKey: string | null
+  editMasksKeys: EditMaskKeys
   /** Called after loading a .halftones file — replaces the current layer-edit masks wholesale. */
-  setLayerEdits: (masks: EditMasks, key: string | null) => void
+  setLayerEdits: (masks: EditMasks, keys: EditMaskKeys) => void
   /**
    * Swap the source image in place, keeping all settings (File → Replace
    * Image…). Unlike setSource via a normal load, the implementation must
@@ -116,7 +116,12 @@ export function useAppShell(deps: AppShellDeps) {
       const layerEdits = encoded.filter((e) => e.bytes.length > 0)
       if (layerEdits.length > 0) {
         pf.layerEdits = layerEdits
-        if (deps.editMasksKey) pf.layerEditsKey = deps.editMasksKey
+        const keys: EditMaskKeys = {}
+        for (const e of layerEdits) {
+          const k = deps.editMasksKeys[e.colorId]
+          if (k !== undefined) keys[e.colorId] = k
+        }
+        pf.layerEditsKeys = keys
       }
     }
     // Generate thumbnail for the saved file (Finder icon + zip preview).
@@ -132,13 +137,13 @@ export function useAppShell(deps: AppShellDeps) {
       mask: deps.mask ?? null,
       maskSettings: settings.mask,
       editMasks: deps.editMasks,
-      editMasksKey: deps.editMasksKey,
+      editMasksKeys: deps.editMasksKeys,
     })
     if (thumbnail) pf.thumbnail = thumbnail
     return pf
   // deps.gatherSettings() is a method-style call, so the rule wants all of `deps`; the listed fields are complete
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deps.source, deps.projectName, deps.gatherSettings, deps.mask, deps.editMasks, deps.editMasksKey])
+  }, [deps.source, deps.projectName, deps.gatherSettings, deps.mask, deps.editMasks, deps.editMasksKeys])
 
   const saveAs = useCallback(async () => {
     const pf = await gatherProjectFile()
@@ -171,6 +176,7 @@ export function useAppShell(deps: AppShellDeps) {
   const loadProjectFile = useCallback(async (pf: ProjectFile, path: string) => {
     deps.applySettings(pf.settings)
     deps.setProjectName(pf.name)
+    let loadedSize: { width: number; height: number } | null = null
     if (pf.image.bytes.byteLength > 0) {
       const blob = new Blob([pf.image.bytes])
       const url = URL.createObjectURL(blob)
@@ -187,6 +193,7 @@ export function useAppShell(deps: AppShellDeps) {
       ctx.drawImage(img, 0, 0)
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
       URL.revokeObjectURL(url)
+      loadedSize = { width: canvas.width, height: canvas.height }
       deps.setSource({
         imageData,
         width: canvas.width,
@@ -217,16 +224,25 @@ export function useAppShell(deps: AppShellDeps) {
     if (pf.layerEdits?.length) {
       try {
         const masks: EditMasks = new Map()
-        await Promise.all(pf.layerEdits.map(async (e) => {
-          masks.set(e.colorId, await decodeMaskCanvas(e.bytes))
-        }))
-        deps.setLayerEdits(masks, pf.layerEditsKey ?? null)
+        const decoded = await Promise.all(pf.layerEdits.map(async (e) => [e.colorId, await decodeMaskCanvas(e.bytes)] as const))
+        for (const [id, c] of decoded) masks.set(id, c)   // keep saved (edit) order
+        let keys: EditMaskKeys = pf.layerEditsKeys ?? {}
+        if (!pf.layerEditsKeys && pf.layerEditsKey && loadedSize) {
+          // Legacy single stamp — infer each mask's own geometry from its size.
+          keys = migrateLegacyEditKeys(
+            decoded.map(([id, c]) => ({ id, width: c.width, height: c.height })),
+            pf.layerEditsKey, loadedSize.width, loadedSize.height,
+            transformKeyOf({ ...DEFAULT_TRANSFORM_SETTINGS, ...pf.settings.transform }))
+        } else if (!pf.layerEditsKeys && pf.layerEditsKey) {
+          for (const [id] of decoded) keys[id] = pf.layerEditsKey
+        }
+        deps.setLayerEdits(masks, keys)
       } catch (e) {
         console.warn('Failed to decode layer edit masks from project file:', e)
-        deps.setLayerEdits(new Map(), null)
+        deps.setLayerEdits(new Map(), {})
       }
     } else {
-      deps.setLayerEdits(new Map(), null)
+      deps.setLayerEdits(new Map(), {})
     }
 
     setCurrentPath(path)

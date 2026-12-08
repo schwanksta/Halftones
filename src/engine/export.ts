@@ -12,7 +12,7 @@ import { precomputeGrayscale, sampleGray } from './sampling'
 import { applyDotSettings } from './dot-settings'
 import { buildKeyPlateCanvas, buildExportEdgeMask } from './key-plate'
 import { traceBinaryMask, polygonsToPath2D } from './vectorize'
-import { EditMasks, applyLabelEdits, transformKeyOf, scaleEditMasks, keyEraseKnockoutCanvas } from './layer-edits'
+import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, scaleEditMasks, keyEraseKnockoutCanvas } from './layer-edits'
 import { maybeApplyMosaic } from './mosaic'
 
 /** Whether a color's flat plate should be vectorized: per-color override wins
@@ -71,9 +71,9 @@ interface ExportOptions {
   /** Layer edit masks (layer edit mode). Applied to the label partition so
    *  exported plates match the preview. */
   editMasks?: EditMasks
-  /** transformKeyOf() geometry the masks were painted at — edits are skipped
-   *  when it no longer matches the current transform (they'd be misaligned). */
-  editMasksKey?: string | null
+  /** Per-color transformKeyOf() stamps — a color's edits are skipped when its
+   *  stamp no longer matches the current transform (they'd be misaligned). */
+  editMasksKeys?: EditMaskKeys
 }
 
 /** Convert a project name to a safe filename stem. */
@@ -195,9 +195,10 @@ async function renderSpotChannelCanvases(
   // transformed-source dims; the label field here is at OUTPUT resolution, so
   // scale them first (nearest-neighbour) or applyLabelEdits would silently
   // drop them on a dimension mismatch.
-  const editMasksActive = !!(options.editMasks && options.editMasks.size > 0
-    && (!options.editMasksKey || options.editMasksKey === transformKeyOf(transformSettings)))
-  const scaledEditMasks = editMasksActive ? scaleEditMasks(options.editMasks!, targetWidth, targetHeight) : null
+  const liveEditMasks = options.editMasks
+    ? activeEditMasks(options.editMasks, options.editMasksKeys ?? {}, transformSettings) : null
+  const scaledEditMasks = liveEditMasks && liveEditMasks.size > 0
+    ? scaleEditMasks(liveEditMasks, targetWidth, targetHeight) : null
   const edited = maybeApplyMosaic(scaledEditMasks
     ? applyLabelEdits(labelData, scaledEditMasks, spotSettings.colors, {
         mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,
@@ -636,9 +637,10 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
     // Layer edit mode: same gating/scaling as renderSpotChannelCanvases above —
     // mirrors useHalftonePreview.ts's editedLabels memo so the proof matches
     // the preview. Label field here is at proof resolution (targetW×targetH).
-    const proofEditMasksActive = !!(options.editMasks && options.editMasks.size > 0
-      && (!options.editMasksKey || options.editMasksKey === transformKeyOf(transformSettings)))
-    const proofScaledEditMasks = proofEditMasksActive ? scaleEditMasks(options.editMasks!, targetW, targetH) : null
+    const proofLiveEditMasks = options.editMasks
+      ? activeEditMasks(options.editMasks, options.editMasksKeys ?? {}, transformSettings) : null
+    const proofScaledEditMasks = proofLiveEditMasks && proofLiveEditMasks.size > 0
+      ? scaleEditMasks(proofLiveEditMasks, targetW, targetH) : null
     const editedProofLabels = maybeApplyMosaic(proofScaledEditMasks
       ? applyLabelEdits(proofLabelData, proofScaledEditMasks, spotSettings.colors, {
           mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,

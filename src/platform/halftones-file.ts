@@ -26,8 +26,11 @@ interface ProjectJsonV2 {
    * Layer edit mode: transformKeyOf() geometry signature the edit masks
    * (stored as edits/<colorId>.png in the zip) were painted against.
    * Purely additive — absent in files with no layer edits.
+   * Legacy: one stamp for all masks; superseded by layerEditsKeys.
    */
   layerEditsKey?: string
+  /** Per-color transformKeyOf() stamps for the edit masks (colorId → key). */
+  layerEditsKeys?: Record<string, string>
 }
 
 const RECOGNIZED_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp'])
@@ -114,7 +117,7 @@ export async function packHalftonesFile(
     settings: project.settings,
     maskSettings: project.settings.mask,
     maskFileName: project.mask?.fileName,
-    layerEditsKey: project.layerEditsKey,
+    layerEditsKeys: project.layerEditsKeys,
   }
 
   const zip = new JSZip()
@@ -237,5 +240,6 @@ export async function unpackHalftonesFile(bytes: Uint8Array): Promise<ProjectFil
     thumbnail,
     layerEdits,
     layerEditsKey: migrated.layerEditsKey,
+    layerEditsKeys: migrated.layerEditsKeys,
   }
 }
