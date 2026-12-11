@@ -71,7 +71,7 @@ The plate list is in print order: underbase first, then the inks, then the key p
 - **Key plate**: a halftone of the full image printed over the colors for tonal depth. It can add an edge stroke and a silhouette outline, be kept off chosen inks so flat colors print clean, or be merged onto your darkest ink's screen.
 - **Background layer**: for cutout images with a transparent background, adds an ink plate covering the transparent area, with optional bleed toward the trim.
 - **Merge colors**: print several layers that use the same ink, such as a black background, a black ink and the key plate, from a single screen.
-- **Layer editing**: paint or erase directly on a plate to fix an edge or drop a stray detail. Your edits survive later changes to LPI, angle, threshold and trap. Shortcuts: **E** toggles editing, **[** and **]** set the brush size, **⌘Z** and **⌘⇧Z** undo and redo, **Esc** finishes.
+- **Layer editing**: paint or erase directly on a plate to fix an edge or drop a stray detail. Your edits survive later changes to LPI, angle and trap. Shortcuts: **E** toggles editing, **[** and **]** set the brush size, **⌘Z** and **⌘⇧Z** undo and redo, **Esc** finishes.
 
 ### Preview
 Set the paper or garment color the preview and color proof are shown on, and turn up **Vibrancy** to see the inks more saturated. Neither changes the exported plates.

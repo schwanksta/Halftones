@@ -3,14 +3,16 @@
 Browser-based halftone image processor. React + TypeScript + Vite, no backend.
 Packaged as a native macOS app via Tauri 2. Default workflow is single-branch (`main`), but feature branches do get created for larger changes (e.g. `feature/separation-modes`) — check `git log main..HEAD` rather than assuming `main` is current, and merge the feature branch back to `main` before tagging a release.
 
-The shipped `.app`/`.dmg` is **unsigned** — no Apple Developer ID or notarization configured in `tauri.conf.json`. Downloads from GitHub get a quarantine flag from the browser, so recipients on a different Mac than the one that built it need to right-click → Open, or `xattr -cr` if macOS reports the app as "damaged" (see README Download section for the user-facing version of this note).
+Releases are **signed with a Developer ID and notarized** by `npm run tauri:release` (`scripts/release-build.sh`). The script reads everything from this Mac's login keychain: the "Developer ID Application … (DAXPV2F85V)" certificate, and a generic-password entry `halftones-notary` (account = Apple ID, password = app-specific password). Nothing secret is in the repo or `tauri.conf.json`. Plain `npm run tauri:build` still produces an **unsigned** app, fine for local testing but not for release. Notarization uploads to Apple and adds a few minutes. Verify with `spctl -a -vv -t exec <app>` → `source=Notarized Developer ID`.
+
+**Status (Dec 11, 2026): notarization is blocked on Apple's side.** Signing works, but Apple's notarization service returns HTTP 403 "A required agreement is missing or has expired" even though the Program License Agreement is accepted (`xcrun altool --list-providers` shows team DAXPV2F85V with "Is Signup Complete: NO", no agreements). Until that's fixed, `tauri:release` fails at notarization: release with plain `npm run tauri:build` (unsigned) and keep the Gatekeeper workaround (right-click → Open, or `xattr -cr` if "damaged") in the release notes and README. v1.0.0 and v1.1.0 shipped unsigned.
 
 ## Working Rules
 
 - **Always commit when done.** After completing any task, run `npm run build` and `npm test` to verify, then `git add -A && git commit`.
 - **Also run `npm run tauri:build` when done.** This produces the `.app` and `.dmg` at `src-tauri/target/release/bundle/macos/`. Takes ~50s on second+ Rust builds (just JS changed), ~2–3 min after Rust changes.
 - **Before creating a GitHub release, ask the user what version number to use.** Don't infer it from prior releases.
-- **Releasing, in order**: (1) if work is on a feature branch, fast-forward merge it into `main` and push; (2) bump the version in all **three** places it's duplicated — `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`; (3) `npm run build` then `npm run tauri:build`; (4) `git tag vX.Y.Z && git push origin vX.Y.Z`; (5) `gh release create vX.Y.Z <path-to-dmg> --title ... --notes ...`. Release notes should keep the unsigned-app Gatekeeper workaround (right-click → Open, or `xattr -cr ...` if "damaged").
+- **Releasing, in order**: (1) if work is on a feature branch, fast-forward merge it into `main` and push; (2) bump the version in all **three** places it's duplicated — `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`; (3) `npm run build` then `npm run tauri:release` (signed + notarized; not `tauri:build`), and check `spctl -a -vv -t exec` on the `.app` — while notarization is blocked (see top), use `npm run tauri:build` instead; (4) `git tag vX.Y.Z && git push origin vX.Y.Z`; (5) `gh release create vX.Y.Z <path-to-dmg> --title ... --notes ...`.
 
 ## Quick Reference
 
@@ -20,7 +22,8 @@ npm run build        # typecheck (tsc -b) then bundle
 npm test             # vitest (node env) — *.test.ts colocated with source
 npm run lint         # eslint; should be clean (0 problems)
 npm run tauri:dev    # boot Vite + native window (for testing Tauri features)
-npm run tauri:build  # full release build → Halftones.app + .dmg
+npm run tauri:build  # unsigned build → Halftones.app + .dmg (local testing)
+npm run tauri:release # signed + notarized build for GitHub releases
 ```
 
 ## Architecture
