@@ -10,8 +10,8 @@ There are three modes:
 Built with Claude for my own purposes, but perhaps it's useful to you as well.
 
 ![Four-color spot separation of a disco ball with vectorized flat edges](docs/screenshot-spot-disco.png)
-![Two-color spot separation of a poodle](docs/screenshot-spot-poodle.png)
-![Radial-line halftone in grayscale](docs/screenshot-radial.png)
+![Two-color spot separation of a poodle, with a halftoned edge and the key plate merged into black](docs/screenshot-spot-poodle.png)
+![Radial-line halftone of a disco ball in grayscale](docs/screenshot-radial.png)
 
 ## Download
 
