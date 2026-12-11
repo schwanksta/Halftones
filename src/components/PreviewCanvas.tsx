@@ -76,8 +76,11 @@ export function PreviewCanvas({
   const [zoomDraft, setZoomDraft] = useState('')
   const zoomInputRef = useRef<HTMLInputElement>(null)
 
-  const viewportW = source?.width ?? 0
-  const viewportH = source?.height ?? 0
+  // The preview draws the transformed (cropped / rotated) image, so fit and
+  // output-scale zoom must measure that — not the raw source, which is larger
+  // whenever there's a crop and would leave the image small and off-center.
+  const viewportW = transformedImageData?.width ?? source?.width ?? 0
+  const viewportH = transformedImageData?.height ?? source?.height ?? 0
 
   const isEditing = !!editingColorId
 
@@ -228,8 +231,8 @@ export function PreviewCanvas({
   }, [source, transformSettings])
 
   // The zoom level at which renderDpi === outputDpi (accurate 1:1 output preview)
-  const outputScaleZoom = source
-    ? outputSettings.dpi * outputSettings.widthInches / source.width
+  const outputScaleZoom = viewportW > 0
+    ? outputSettings.dpi * outputSettings.widthInches / viewportW
     : 1
 
   // Display zoom as % of output-accurate scale so "100%" = accurate dots
