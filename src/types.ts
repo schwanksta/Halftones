@@ -271,10 +271,20 @@ export const DEFAULT_SPOT_SETTINGS: SpotSettings = {
   colors: [],
 }
 
+export type StochasticMethod = 'bluenoise' | 'diffusion'
+
 export interface HalftoneSettings {
   lpi: number
   angle: number
   pattern: PatternType
+  /**
+   * How the Stochastic (FM) pattern places its dots. 'bluenoise' (default,
+   * also when absent): threshold against a void-and-cluster blue-noise tile —
+   * evenly spread, stable under edits, identical in preview and export.
+   * 'diffusion': the original Floyd–Steinberg error diffusion — crisper edge
+   * detail, but worm-like midtones and a pattern that shifts with any change.
+   */
+  stochasticMethod?: StochasticMethod
   colorMode: ColorMode
   invert: boolean
   /** Radial origin as fraction of image dimensions. 0.5/0.5 = center. */

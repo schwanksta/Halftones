@@ -44,7 +44,7 @@ Then use **Export** in the top bar to write the plates as a PDF or PNGs, or a co
 
 ## Halftone patterns
 
-13 patterns: dot, euclidean dot, ellipse, diamond, hexagonal, line, crosshatch, concentric, brick, radial dots, radial lines, stochastic (FM dither) and stipple.
+13 patterns: dot, euclidean dot, ellipse, diamond, hexagonal, line, crosshatch, concentric, brick, radial dots, radial lines, stochastic (FM dither) and stipple. Stochastic uses a blue-noise FM screen by default, with classic error diffusion as an option.
 
 Shape the dots with **Min Dot**, **Max Dot**, **Dot Gain** compensation and dot size. **Gamma** curves the whole tonal range, and **Shadows** and **Highlights** adjust each half on its own. **Invert** swaps ink and paper.
 
@@ -60,6 +60,7 @@ Shape the dots with **Min Dot**, **Max Dot**, **Dot Gain** compensation and dot 
 - **Despeckle** removes stray specks, and at higher values smooths jagged boundaries between colors.
 - **Mosaic** breaks the separation into square tiles, each taking the color that covers most of it. Set the tile size (0.01–0.5") and an optional **grout** gap of bare paper between tiles.
 - **Trap** spreads each ink slightly into its neighbours to hide paper gaps from misregistration. Set it for all inks, or override it per ink.
+- **Dither edges** scatters neighbouring inks into each other where they meet, with a fine FM dither instead of a hard line, so they blend and misregistration shows as a few shifted dots rather than a gap. Set how far the blend reaches and the size of the dots. Edges against paper stay crisp.
 - **Vectorize flat edges** traces flat plates into smooth outlines, so curves and diagonals aren't stair-stepped. **Rounding** controls how much corners are softened. You can turn it off for individual inks, such as fine line work you want kept crisp.
 
 ### Plates

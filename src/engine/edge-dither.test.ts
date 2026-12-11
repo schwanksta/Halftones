@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyEdgeDither, ditherParamsFor, grainThreshold, maybeDitherEdges } from './edge-dither'
+import { applyEdgeDither, ditherParamsFor, maybeDitherEdges } from './edge-dither'
 import type { SpotLabelData } from './spot-separation'
 import { DEFAULT_SPOT_SETTINGS } from '../types'
 
@@ -29,19 +29,6 @@ const coverage = (ld: SpotLabelData, x: number, label: number) => {
   for (let y = 0; y < ld.height; y++) if (ld.labels[y * ld.width + x] === label) c++
   return c / ld.height
 }
-
-describe('grainThreshold', () => {
-  it('stays in [0, 1) and averages about 0.5', () => {
-    let sum = 0
-    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
-      const t = grainThreshold(x, y)
-      expect(t).toBeGreaterThanOrEqual(0)
-      expect(t).toBeLessThan(1)
-      sum += t
-    }
-    expect(sum / 4096).toBeCloseTo(0.5, 1)
-  })
-})
 
 describe('applyEdgeDither', () => {
   const W = 80, H = 200, band = 10

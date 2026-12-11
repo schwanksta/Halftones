@@ -1,4 +1,4 @@
-import { HalftoneSettings, PatternType } from '../types'
+import { HalftoneSettings, PatternType, StochasticMethod } from '../types'
 import { Section, Group } from './ui/Section'
 import { SliderRow, ToggleRow, SelectRow, Note } from './ui/rows'
 
@@ -22,6 +22,11 @@ const PATTERNS: { value: PatternType; label: string }[] = [
   { value: 'radial-lines', label: 'Radial (lines)' },
   { value: 'stochastic', label: 'Stochastic (FM)' },
   { value: 'stipple', label: 'Stipple (Poisson)' },
+]
+
+const STOCHASTIC_METHODS: { value: StochasticMethod; label: string }[] = [
+  { value: 'bluenoise', label: 'Blue noise' },
+  { value: 'diffusion', label: 'Error diffusion' },
 ]
 
 const NO_ANGLE = new Set<PatternType>(['stochastic', 'stipple', 'concentric', 'brick', 'radial', 'radial-lines'])
@@ -65,6 +70,17 @@ export function ScreenSection({ settings, onChange, disabled }: Props) {
         onChange={(v) => update({ pattern: v })}
         disabled={disabled}
       />
+
+      {isStochastic && (
+        <SelectRow
+          label="Method"
+          title="Blue noise: dots evenly scattered at every tone, and the pattern stays put as you edit. Error diffusion: the classic look — slightly crisper detail, but dots chain into worms in the midtones and the whole pattern shifts with any change."
+          value={settings.stochasticMethod ?? 'bluenoise'}
+          options={STOCHASTIC_METHODS}
+          onChange={(stochasticMethod) => update({ stochasticMethod })}
+          disabled={disabled}
+        />
+      )}
 
       {showLpi && (
         <SliderRow

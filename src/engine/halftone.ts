@@ -1,7 +1,7 @@
 import { HalftoneSettings, PatternType } from '../types'
 import { precomputeGrayscale, sampleGray } from './sampling'
 import { applyDotSettings } from './dot-settings'
-import { drawLine, drawEuclidean, renderStochastic, drawCrosshatch, drawConcentric, drawBrick, renderRadial, renderRadialLines } from './patterns'
+import { drawLine, drawEuclidean, renderStochastic, renderBlueNoiseStochastic, drawCrosshatch, drawConcentric, drawBrick, renderRadial, renderRadialLines } from './patterns'
 import { renderStipple } from './stipple'
 import { shouldUseGL, renderHalftoneGL } from './webgl/render'
 
@@ -36,6 +36,10 @@ export function renderHalftone(
 
   if (pattern === 'stochastic') {
     const { outputDpi } = options
+    const dither = (src: ImageData, target: CanvasRenderingContext2D) =>
+      settings.stochasticMethod === 'diffusion'
+        ? renderStochastic(src, target, 1, invert)
+        : renderBlueNoiseStochastic(src, target, invert)
     if (outputDpi && Math.abs(outputDpi - renderDpi) > 1) {
       // Scale source to output pixel density, dither there, scale back up.
       // This makes the grain size reflect the actual DPI setting.
@@ -58,7 +62,7 @@ export function renderHalftone(
       ditherCanvas.width = scaledW
       ditherCanvas.height = scaledH
       const ditherCtx = ditherCanvas.getContext('2d')!
-      renderStochastic(downCtx.getImageData(0, 0, scaledW, scaledH), ditherCtx, 1, invert)
+      dither(downCtx.getImageData(0, 0, scaledW, scaledH), ditherCtx)
 
       // Scale back up with nearest-neighbor so dither pixels appear as crisp blocks
       ctx.fillStyle = bgColor
@@ -67,7 +71,7 @@ export function renderHalftone(
       ctx.drawImage(ditherCanvas, 0, 0, width, height)
       ctx.imageSmoothingEnabled = true
     } else {
-      renderStochastic(source, ctx, 1, invert)
+      dither(source, ctx)
     }
     return
   }

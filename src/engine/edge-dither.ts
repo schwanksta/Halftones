@@ -17,11 +17,14 @@
  *
  * Band and grain sizes are in inches and the grain grid is anchored at the
  * image origin, so preview (source resolution) and export (output
- * resolution) dither the same way. A grain finer than one pixel of the
+ * resolution) dither the same way. Each grain cell takes its threshold from
+ * the blue-noise tile (see blue-noise.ts), so the scatter is true FM: evenly
+ * spread, no clumps. A grain finer than one pixel of the
  * label field (low-res preview) is clamped to one pixel.
  */
 import { SpotSettings } from '../types'
 import { smoothLabelField, type SpotLabelData } from './spot-separation'
+import { blueNoiseAt } from './blue-noise'
 
 export interface DitherParams {
   /** Half-width of the dithered band on each side of a boundary, in label-field pixels. */
@@ -50,17 +53,6 @@ export function ditherParamsFor(spot: SpotSettings, width: number, widthInches: 
   if (bandPx < 1) return null
   const grainPx = Math.max(1, (spot.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES) * ppi)
   return { bandPx, grainPx }
-}
-
-/**
- * Deterministic per-cell threshold in [0, 1): interleaved gradient noise.
- * Spatially well-spread (close to blue noise) so the scatter reads as FM
- * dither rather than clumps, and stable across renders.
- */
-export function grainThreshold(cx: number, cy: number): number {
-  const f = 0.06711056 * cx + 0.00583715 * cy
-  const g = 52.9829189 * (f - Math.floor(f))
-  return g - Math.floor(g)
 }
 
 const SQRT2 = Math.SQRT2
@@ -140,7 +132,7 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
       // Chance of switching to the neighbouring ink: ~50% at the boundary,
       // falling to 0 at the band's inner edge.
       const p = 0.5 * (1 - d / bandPx)
-      if (p > grainThreshold(Math.floor(x / grainPx), cy)) {
+      if (p > blueNoiseAt(Math.floor(x / grainPx), cy)) {
         outLabels[i] = other[i]
         outValues[i] = otherVal[i]
       }

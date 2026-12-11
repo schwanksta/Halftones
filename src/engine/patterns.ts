@@ -1,4 +1,5 @@
 import { HalftoneSettings } from '../types'
+import { blueNoiseTile, BLUE_NOISE_N } from './blue-noise'
 import { sampleCellBrightness } from './sampling'
 import { applyDotSettings } from './dot-settings'
 
@@ -291,6 +292,37 @@ export function renderRadialLines(
       targetCtx.stroke()
     }
   }
+}
+
+/**
+ * Stochastic (FM) halftone by thresholding against the blue-noise tile:
+ * one dot per pixel wherever ink coverage beats the tile's threshold there.
+ * Evenly spread at every tone, and each dot depends only on its own position
+ * and tone, so the pattern doesn't shift as the rest of the image changes.
+ * Transparent pixels are paper, as everywhere else.
+ */
+export function renderBlueNoiseStochastic(
+  source: ImageData,
+  targetCtx: CanvasRenderingContext2D,
+  invert = false,
+) {
+  const { width, height, data } = source
+  const tile = blueNoiseTile()
+  const N = BLUE_NOISE_N
+  const output = targetCtx.createImageData(width, height)
+  const out = output.data
+  for (let y = 0; y < height; y++) {
+    const row = (y % N) * N
+    for (let x = 0; x < width; x++) {
+      const p = (y * width + x) * 4
+      const gray = data[p + 3] < 128 ? 255 : 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]
+      const ink = 1 - gray / 255
+      const on = ink > tile[row + (x % N)]
+      const v = (on !== invert) ? 0 : 255
+      out[p] = v; out[p + 1] = v; out[p + 2] = v; out[p + 3] = 255
+    }
+  }
+  targetCtx.putImageData(output, 0, 0)
 }
 
 /**
