@@ -3,6 +3,10 @@ import {
   DEFAULT_MOSAIC_TILE_INCHES, DEFAULT_MOSAIC_GROUT_PCT, MOSAIC_TILE_MIN_INCHES, MOSAIC_TILE_MAX_INCHES,
   MOSAIC_GROUT_MAX_PCT, tileInchesToSlider, sliderToTileInches,
 } from '../../engine/mosaic'
+import {
+  DEFAULT_DITHER_WIDTH_INCHES, DEFAULT_DITHER_GRAIN_INCHES, DITHER_WIDTH_MIN_INCHES, DITHER_WIDTH_MAX_INCHES,
+  DITHER_GRAIN_MIN_INCHES, DITHER_GRAIN_MAX_INCHES,
+} from '../../engine/edge-dither'
 import { Group } from '../ui/Section'
 import { SliderRow, ToggleRow, SelectRow, Note } from '../ui/rows'
 
@@ -26,9 +30,10 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
   const tile = settings.mosaicTileInches ?? DEFAULT_MOSAIC_TILE_INCHES
   const reach = settings.buildupReachInches ?? 0
   const trap = settings.trap ?? 0
+  const dither = (settings.ditherEdges ?? false) && !mosaic
 
   const sepSummary = `${isBuildup ? 'Build-up' : 'Knockout'}${mosaic ? ' · Mosaic' : ''}`
-  const edgeSummary = `Trap ${trap}px${settings.smoothFlat && !mosaic ? ' · Vector' : ''}`
+  const edgeSummary = `Trap ${trap}px${dither ? ' · Dither' : settings.smoothFlat && !mosaic ? ' · Vector' : ''}`
 
   return (
     <>
@@ -135,16 +140,48 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
           disabled={disabled}
         />
         <ToggleRow
-          label="Vectorize flat edges"
+          label="Dither edges"
           title={mosaic
-            ? 'Not used while Mosaic is on — tile edges are already straight.'
-            : "Trace flat color plates into vector outlines so diagonal and curved edges aren't pixelated (staircased). Sets the default for all flat plates; override per-color in each color's controls (e.g. leave fine line/hatch art crisp). Halftone plates are unaffected."}
-          checked={settings.smoothFlat ?? false}
-          onChange={(smoothFlat) => update({ smoothFlat })}
+            ? 'Not used while Mosaic is on — tiles keep hard edges.'
+            : 'Where two inks meet, scatter them into each other with a fine stochastic (FM) dither instead of a hard line, so they blend optically and misregistration shows as a few shifted dots rather than a gap. Edges against paper stay crisp. Usually wants little or no trap, which would fatten the dots.'}
+          checked={settings.ditherEdges ?? false}
+          onChange={(ditherEdges) => update({ ditherEdges })}
           disabled={disabled || mosaic}
           dimmed={mosaic}
         />
-        {settings.smoothFlat && (
+        {dither && (
+          <>
+            <SliderRow
+              label="Width"
+              title="How far the dither reaches into each ink from the boundary, in inches on the print. Wider = a longer, softer blend."
+              value={settings.ditherWidthInches ?? DEFAULT_DITHER_WIDTH_INCHES}
+              min={DITHER_WIDTH_MIN_INCHES} max={DITHER_WIDTH_MAX_INCHES} step={0.005} decimals={3} suffix={'"'}
+              onChange={(v) => update({ ditherWidthInches: v })}
+              disabled={disabled}
+            />
+            <SliderRow
+              label="Grain"
+              title={'Size of each dither dot, in inches on the print. Smaller is smoother but needs a finer mesh to hold; around 0.006–0.01" suits 230–305 mesh.'}
+              value={settings.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES}
+              min={DITHER_GRAIN_MIN_INCHES} max={DITHER_GRAIN_MAX_INCHES} step={0.001} decimals={3} suffix={'"'}
+              onChange={(v) => update({ ditherGrainInches: v })}
+              disabled={disabled}
+            />
+          </>
+        )}
+        <ToggleRow
+          label="Vectorize flat edges"
+          title={mosaic
+            ? 'Not used while Mosaic is on — tile edges are already straight.'
+            : dither
+            ? 'Not used while Dither edges is on — the dithered dots would be traced one by one.'
+            : "Trace flat color plates into vector outlines so diagonal and curved edges aren't pixelated (staircased). Sets the default for all flat plates; override per-color in each color's controls (e.g. leave fine line/hatch art crisp). Halftone plates are unaffected."}
+          checked={settings.smoothFlat ?? false}
+          onChange={(smoothFlat) => update({ smoothFlat })}
+          disabled={disabled || mosaic || dither}
+          dimmed={mosaic || dither}
+        />
+        {settings.smoothFlat && !mosaic && !dither && (
           <SliderRow
             label="Rounding"
             title="How much the traced outlines are rounded. 0 = straight/angular (just de-staircased); higher rounds corners and curves more."

@@ -12,6 +12,7 @@ import { buildKeyPlateCanvas } from '../engine/key-plate'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
 import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
+import { maybeDitherEdges } from '../engine/edge-dither'
 import { separateChannels, compositeChannels } from '../engine/cmyk'
 import { applyTransforms } from '../engine/transform'
 import { dilateMask } from '../engine/dilate'
@@ -205,11 +206,15 @@ export function useHalftonePreview(
   // Mosaic: quantize the (edited) partition to a tile grid. Downstream of
   // edits so painted ownership snaps to tiles; upstream of every consumer
   // (channels, underbase, key knockouts) so they all see the same tiles.
+  // Dithered edges (off under mosaic) scatter ink↔ink boundaries at the same
+  // stage, applying Despeckle first so it can't erase the scatter.
   const partition = useMemo(() => {
     if (!editedLabels || !transformed) return editedLabels
-    return maybeApplyMosaic(editedLabels, spotSettings, outputSettings.widthInches)
+    const tiled = maybeApplyMosaic(editedLabels, spotSettings, outputSettings.widthInches)
+    return maybeDitherEdges(tiled, spotSettings, outputSettings.widthInches)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editedLabels, transformed, spotSettings.mosaic, spotSettings.mosaicTileInches, spotSettings.mosaicGroutPct,
+      spotSettings.ditherEdges, spotSettings.ditherWidthInches, spotSettings.ditherGrainInches, spotSettings.smoothing,
       outputSettings.widthInches])
 
   // Build per-color channels from the partition, applying joint smoothing.
@@ -350,8 +355,9 @@ export function useHalftonePreview(
       if (!color.enabled) continue
       if (color.renderMode !== 'flat') continue
       // per-color smooth override; undefined follows the global toggle.
-      // Mosaic tiles are already axis-aligned, so tracing would only round them.
-      if (spotSettings.mosaic || !(color.smooth ?? spotSettings.smoothFlat ?? false)) continue
+      // Mosaic tiles are already axis-aligned, so tracing would only round them;
+      // dithered edges would be traced dot by dot.
+      if (spotSettings.mosaic || spotSettings.ditherEdges || !(color.smooth ?? spotSettings.smoothFlat ?? false)) continue
       const channel = spotChannels.get(color.id)
       if (!channel) continue
       const polys = traceBinaryMask(channel, { threshold: color.threshold ?? 0.5, strength })
@@ -362,7 +368,7 @@ export function useHalftonePreview(
   // captures the trace-relevant subset so display-only changes don't re-trace.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [halftoneSettings.colorMode, spotSettings.smoothFlat, spotSettings.smoothFlatStrength, spotSettings.mosaic,
-      spotSettings.separationMode, flatVectorSig, spotChannels])
+      spotSettings.ditherEdges, spotSettings.separationMode, flatVectorSig, spotChannels])
 
   // ── Alpha boundary outline canvas ─────────────────────────────────────────
   //

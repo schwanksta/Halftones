@@ -14,12 +14,14 @@ import { buildKeyPlateCanvas, buildExportEdgeMask } from './key-plate'
 import { traceBinaryMask, polygonsToPath2D } from './vectorize'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, scaleEditMasks, keyEraseKnockoutCanvas } from './layer-edits'
 import { maybeApplyMosaic } from './mosaic'
+import { maybeDitherEdges } from './edge-dither'
 
 /** Whether a color's flat plate should be vectorized: per-color override wins
  *  over the global toggle. */
 function smoothFor(color: SpotColor, spotSettings: SpotSettings): boolean {
-  // Mosaic tiles are already axis-aligned, so tracing would only round them.
-  if (spotSettings.mosaic) return false
+  // Mosaic tiles are already axis-aligned, so tracing would only round them;
+  // dithered edges would be traced dot by dot.
+  if (spotSettings.mosaic || spotSettings.ditherEdges) return false
   return color.smooth ?? spotSettings.smoothFlat ?? false
 }
 
@@ -199,11 +201,11 @@ async function renderSpotChannelCanvases(
     ? activeEditMasks(options.editMasks, options.editMasksKeys ?? {}, transformSettings) : null
   const scaledEditMasks = liveEditMasks && liveEditMasks.size > 0
     ? scaleEditMasks(liveEditMasks, targetWidth, targetHeight) : null
-  const edited = maybeApplyMosaic(scaledEditMasks
+  const edited = maybeDitherEdges(maybeApplyMosaic(scaledEditMasks
     ? applyLabelEdits(labelData, scaledEditMasks, spotSettings.colors, {
         mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,
       })
-    : labelData, spotSettings, outputSettings.widthInches)
+    : labelData, spotSettings, outputSettings.widthInches), spotSettings, outputSettings.widthInches)
 
   const reachPx = (spotSettings.buildupReachInches ?? 0) > 0
     ? Math.max(1, Math.round(spotSettings.buildupReachInches! * outputSettings.dpi))
@@ -641,11 +643,11 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
       ? activeEditMasks(options.editMasks, options.editMasksKeys ?? {}, transformSettings) : null
     const proofScaledEditMasks = proofLiveEditMasks && proofLiveEditMasks.size > 0
       ? scaleEditMasks(proofLiveEditMasks, targetW, targetH) : null
-    const editedProofLabels = maybeApplyMosaic(proofScaledEditMasks
+    const editedProofLabels = maybeDitherEdges(maybeApplyMosaic(proofScaledEditMasks
       ? applyLabelEdits(proofLabelData, proofScaledEditMasks, spotSettings.colors, {
           mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,
         })
-      : proofLabelData, spotSettings, outputSettings.widthInches)
+      : proofLabelData, spotSettings, outputSettings.widthInches), spotSettings, outputSettings.widthInches)
 
     const proofReachPx = (spotSettings.buildupReachInches ?? 0) > 0
       ? Math.max(1, Math.round(spotSettings.buildupReachInches! * dpi))

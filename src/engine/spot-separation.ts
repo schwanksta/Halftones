@@ -715,6 +715,12 @@ export interface SpotLabelData {
    * tile corners, and the per-tile majority vote already despeckles.
    */
   tiled?: boolean
+  /**
+   * Set by applyEdgeDither(): Despeckle has already been applied and the
+   * labels carry a deliberate scatter at ink boundaries, so downstream
+   * consumers must not smooth again (it would erase the dither).
+   */
+  presmoothed?: boolean
 }
 
 /**
@@ -770,7 +776,7 @@ export function computeSpotLabels(source: ImageData, colors: SpotColor[], paper?
  * `amount` (0–1): low = remove only near-isolated specks (gentle); high =
  * smooth boundaries aggressively (more passes, simple-majority threshold).
  */
-function smoothLabelField(
+export function smoothLabelField(
   labels: Int32Array, width: number, height: number, numLabels: number, amount: number,
 ): Int32Array {
   if (amount <= 0 || numLabels < 2) return labels
@@ -875,7 +881,7 @@ export function buildSpotChannels(
 ): Map<string, ImageData> {
   const { width, height, values, labColorIds, labColorL, backgroundChannels, painted, erased } = ld
   const n = width * height
-  const labels = ld.tiled ? ld.labels : smoothLabelField(ld.labels, width, height, labColorIds.length, smoothing)
+  const labels = ld.tiled || ld.presmoothed ? ld.labels : smoothLabelField(ld.labels, width, height, labColorIds.length, smoothing)
   const nc = labColorIds.length
 
   const bufs = labColorIds.map(() => new Uint8ClampedArray(n * 4).fill(255))
@@ -1025,7 +1031,7 @@ export function buildOwnershipMask(
 ): ImageData | null {
   if (colorIds.length === 0) return null
   const { width, height, labColorIds, backgroundChannels } = ld
-  const labels = opts?.smoothing && !ld.tiled
+  const labels = opts?.smoothing && !ld.tiled && !ld.presmoothed
     ? smoothLabelField(ld.labels, width, height, labColorIds.length, opts.smoothing)
     : ld.labels
   const n = width * height

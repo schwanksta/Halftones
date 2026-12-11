@@ -88,6 +88,7 @@ src/
     edge.ts                   # Sobel edge mask + alpha-boundary mask for key plate stroke/outline
     layer-edits.ts            # layer edit mode: per-color paint/erase masks applied to spot label ownership
     mosaic.ts                 # applyMosaic() — quantize spot label partition to a square tile grid + grout
+    edge-dither.ts            # applyEdgeDither() — FM-dither ink↔ink boundaries of the spot label partition
     mask.ts                   # global layer mask: rasterize (SVG re-rasterized per size), overlay/stroke/cut
     vectorize.ts              # marching-squares raster → polygon tracer for smooth flat-plate edges
     print-plan.ts             # pure: derive plates + recommend screens/frames/mesh from ShopProfile
@@ -236,6 +237,12 @@ src/
 - Per tile: majority label (paper/-1 is a candidate), tone = mean `values` of the winning label, `painted`/`erased` bits by strict majority. Grout pixels become -1 (no ink on any partition plate; background-type colors still print there)
 - Tile px come from width alone (`ld.width / widthInches`) because the color proof's height follows the image aspect, not `heightInches`. Grout is a % of tile pitch (`mosaicGroutPct`), rounded to whole px so every line matches — it can round to 0 in a low-res preview. Grid is centered; edge slivers < ¼ tile merge into their neighbour; grout only on interior lines. Tile slider is log-scale (`tileInchesToSlider`/`sliderToTileInches`), 0.01–0.5"
 - Mosaicked data is marked `tiled: true`; `buildSpotChannels`/`buildOwnershipMask` skip `smoothLabelField` for it (the neighbour vote would round tile corners). Flat-edge vectorizing is also bypassed under mosaic (`smoothFor()` in export.ts, `flatVectorPaths` in the preview)
+
+### Dithered Edges
+- `maybeDitherEdges(ld, spotSettings, widthInches)` runs right **after** `maybeApplyMosaic` at the same three call sites (preview `partition` memo, `renderSpotChannelCanvases`, `exportColorProof`), and is a no-op under mosaic
+- Only ink↔ink boundaries: a chamfer distance (inside each region) to the nearest *other* ink; within `bandPx` a pixel switches to that ink when `0.5·(1 − d/band)` beats a per-grain-cell threshold (`grainThreshold`, interleaved gradient noise). A switched pixel takes the neighbour's tone so flat thresholds still print it. Paper edges and hand-edited pixels are left alone
+- Despeckle is applied inside the dither step (it would erase the scatter afterwards); the result is marked `presmoothed: true`, which `buildSpotChannels`/`buildOwnershipMask` honour like `tiled`. Flat-edge vectorizing is bypassed while it's on (`smoothFor()`, `flatVectorPaths`)
+- Band/grain px come from width alone, like mosaic; grain clamps to 1 px in a low-res preview
 
 ## Common Gotchas
 - `radialOriginX/Y` can be undefined from stale state — always `?? 0.5`

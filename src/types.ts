@@ -230,6 +230,17 @@ export interface SpotSettings {
   mosaicTileInches?: number
   /** Bare-paper gap between tiles as % of tile pitch (default 15; 0 = tiles abut). */
   mosaicGroutPct?: number
+  /**
+   * Dithered edges: scatter ownership across a band at each ink↔ink boundary
+   * (FM-style) so neighbouring inks interleave instead of meeting at a hard
+   * line. Edges against paper stay crisp. Ignored under mosaic; flat-edge
+   * vectorizing is bypassed while on. Absent in older files = off.
+   */
+  ditherEdges?: boolean
+  /** Band half-width on each side of a boundary, in inches (default 0.05). */
+  ditherWidthInches?: number
+  /** Dither grain size in inches (default 0.008, ≈125 per inch). */
+  ditherGrainInches?: number
   colors: SpotColor[]
   /**
    * Optional key plate: a halftone of the full image rendered on top of all
