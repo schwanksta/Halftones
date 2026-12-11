@@ -155,12 +155,9 @@ export function InkRow({
 
       {color.renderMode === 'flat' && (
         <>
-          <SliderRow
-            label="Threshold" value={color.threshold}
-            min={0.1} max={1} step={0.01} percent
-            onChange={(v) => onChange({ threshold: v })}
-            disabled={disabled}
-          />
+          {/* No Threshold control: a flat plate is solid everywhere its ink
+              prints (ownership decides where), so color.threshold has
+              nothing to cut. The field stays in saved files. */}
           {/* Smooth edges override — flat plates only. Build-up halftone-mode
               colors actually halftone (carry tone), so vectorize doesn't apply. */}
           <ToggleRow

@@ -835,7 +835,9 @@ export function smoothLabelField(
 /**
  * Build the per-color grayscale channels from a label partition, applying the
  * joint smoothing first.  Channel value encodes ink coverage:
- *   black (0) = full ink   white (255) = no ink (light pixel or owned by another color)
+ *   black (0) = full ink   white (255) = no ink (owned by another color, or paper)
+ * In both modes flat-mode plates are solid (0) wherever they print; only
+ * plates in `halftoneToneIds` carry the pixel's tone (`values[i]`).
  *
  * In 'buildup' mode the partition becomes nested plates: a pixel assigned to a
  * tone inks that plate AND every lighter plate beneath it, so on press the
@@ -956,12 +958,18 @@ export function buildSpotChannels(
       }
     }
   } else {
+    // Knockout: each pixel inks only its owning plate. Ownership already
+    // decides where an ink prints, so a flat plate goes solid (0) across its
+    // whole region — carrying the pixel's lightness here would let the flat
+    // threshold drop the lighter part of a light ink's region to paper.
+    // Halftone plates carry the tone so renderHalftone can screen it.
+    const halftoneLab = labColorIds.map(id => halftoneToneIds.has(id))
     for (let i = 0; i < n; i++) {
       const lab = labels[i]
       if (lab < 0) continue
       // Hand-painted pixels go to full ink; bufs[lab] is the owning plate, so
       // this can only ever affect the layer that was painted.
-      const v = (painted !== undefined && (painted[i] & (1 << lab)) !== 0) ? 0 : values[i]
+      const v = (painted !== undefined && (painted[i] & (1 << lab)) !== 0) || !halftoneLab[lab] ? 0 : values[i]
       const p = i * 4
       const b = bufs[lab]
       b[p] = v; b[p + 1] = v; b[p + 2] = v   // alpha already 255 from fill
