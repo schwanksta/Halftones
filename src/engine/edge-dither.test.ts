@@ -96,6 +96,19 @@ describe('applyEdgeDither', () => {
     expect(coverage(out, W - 5, 0)).toBe(0)
   })
 
+  it('density scales how many grains switch', () => {
+    const src = split(W, H)
+    const full = applyEdgeDither(src, { bandPx: band, grainPx: 1 })
+    const sparse = applyEdgeDither(src, { bandPx: band, grainPx: 1, density: 0.2 })
+    const switched = (ld: SpotLabelData) => coverage(ld, W / 2, 0) + coverage(ld, W / 2 - 1, 1)
+    expect(switched(sparse)).toBeGreaterThan(0)
+    expect(switched(sparse)).toBeLessThan(switched(full) * 0.35)
+    // Same thresholds, lower bar: every sparse switch is also a full switch.
+    for (let i = 0; i < src.labels.length; i++) {
+      if (sparse.labels[i] !== src.labels[i]) expect(full.labels[i]).toBe(sparse.labels[i])
+    }
+  })
+
   it('leaves hand-edited pixels as they are', () => {
     const src = split(W, H)
     src.painted = new Uint32Array(W * H).fill(1)
@@ -113,8 +126,8 @@ describe('ditherParamsFor / maybeDitherEdges', () => {
   })
 
   it('converts inches to label-field pixels from width', () => {
-    expect(ditherParamsFor(on, 1000, 10)).toEqual({ bandPx: 10, grainPx: 1, lighterOnly: false })
-    expect(ditherParamsFor(on, 3000, 10)).toEqual({ bandPx: 30, grainPx: 3, lighterOnly: false })
+    expect(ditherParamsFor(on, 1000, 10)).toEqual({ bandPx: 10, grainPx: 1, lighterOnly: false, density: 1 })
+    expect(ditherParamsFor(on, 3000, 10)).toEqual({ bandPx: 30, grainPx: 3, lighterOnly: false, density: 1 })
     // Grain clamps to one pixel at low resolution.
     expect(ditherParamsFor(on, 200, 10)!.grainPx).toBe(1)
   })

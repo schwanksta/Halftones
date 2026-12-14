@@ -38,6 +38,13 @@ export interface DitherParams {
    * than a two-way blend.
    */
   lighterOnly?: boolean
+  /**
+   * 0–1 scale on the switch probability (1 = the full ramp, 50% at the
+   * boundary). Lower = fewer, more isolated grains: with a wider band, a
+   * sparse scatter of glints instead of a dense fringe. The blue-noise
+   * thresholds keep a sparse scatter evenly spaced.
+   */
+  density?: number
 }
 
 export const DEFAULT_DITHER_WIDTH_INCHES = 0.05
@@ -46,6 +53,8 @@ export const DITHER_WIDTH_MAX_INCHES = 0.25
 export const DEFAULT_DITHER_GRAIN_INCHES = 0.008
 export const DITHER_GRAIN_MIN_INCHES = 0.003
 export const DITHER_GRAIN_MAX_INCHES = 0.03
+export const DEFAULT_DITHER_DENSITY = 1
+export const DITHER_DENSITY_MIN = 0.05
 
 /**
  * Dither parameters for a label field `width` pixels wide printed
@@ -59,7 +68,8 @@ export function ditherParamsFor(spot: SpotSettings, width: number, widthInches: 
   const bandPx = (spot.ditherWidthInches ?? DEFAULT_DITHER_WIDTH_INCHES) * ppi
   if (bandPx < 1) return null
   const grainPx = Math.max(1, (spot.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES) * ppi)
-  return { bandPx, grainPx, lighterOnly: spot.ditherDirection === 'lightIntoDark' }
+  const density = Math.min(1, Math.max(DITHER_DENSITY_MIN, spot.ditherDensity ?? DEFAULT_DITHER_DENSITY))
+  return { bandPx, grainPx, lighterOnly: spot.ditherDirection === 'lightIntoDark', density }
 }
 
 const SQRT2 = Math.SQRT2
@@ -132,6 +142,7 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
   const outLabels = new Int32Array(labels)
   const outValues = new Uint8ClampedArray(values)
   const { bandPx, grainPx } = params
+  const peak = 0.5 * (params.density ?? 1)
   for (let y = 0; y < h; y++) {
     const cy = Math.floor(y / grainPx)
     for (let x = 0; x < w; x++) {
@@ -140,9 +151,9 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
       if (d >= bandPx || other[i] < 0) continue
       // Hand-painted / erased pixels keep exactly what the user set.
       if ((painted && painted[i] !== 0) || (erased && erased[i] !== 0)) continue
-      // Chance of switching to the neighbouring ink: ~50% at the boundary,
-      // falling to 0 at the band's inner edge.
-      const p = 0.5 * (1 - d / bandPx)
+      // Chance of switching to the neighbouring ink: `peak` (50% × density)
+      // at the boundary, falling to 0 at the band's inner edge.
+      const p = peak * (1 - d / bandPx)
       if (p > blueNoiseAt(Math.floor(x / grainPx), cy)) {
         outLabels[i] = other[i]
         outValues[i] = otherVal[i]

@@ -5,7 +5,7 @@ import {
 } from '../../engine/mosaic'
 import {
   DEFAULT_DITHER_WIDTH_INCHES, DEFAULT_DITHER_GRAIN_INCHES, DITHER_WIDTH_MIN_INCHES, DITHER_WIDTH_MAX_INCHES,
-  DITHER_GRAIN_MIN_INCHES, DITHER_GRAIN_MAX_INCHES,
+  DITHER_GRAIN_MIN_INCHES, DITHER_GRAIN_MAX_INCHES, DEFAULT_DITHER_DENSITY, DITHER_DENSITY_MIN,
 } from '../../engine/edge-dither'
 import { Group } from '../ui/Section'
 import { SliderRow, ToggleRow, SelectRow, Note } from '../ui/rows'
@@ -179,6 +179,14 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
               value={settings.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES}
               min={DITHER_GRAIN_MIN_INCHES} max={DITHER_GRAIN_MAX_INCHES} step={0.001} decimals={3} suffix={'"'}
               onChange={(v) => update({ ditherGrainInches: v })}
+              disabled={disabled}
+            />
+            <SliderRow
+              label="Density"
+              title="How many grains scatter. 100% = a dense fringe (half and half right at the edge). Lower = fewer, isolated grains; pair a low density with a wider Width for sparse glints that reach farther from the edge."
+              value={settings.ditherDensity ?? DEFAULT_DITHER_DENSITY}
+              min={DITHER_DENSITY_MIN} max={1} step={0.01} percent
+              onChange={(v) => update({ ditherDensity: v })}
               disabled={disabled}
             />
           </>

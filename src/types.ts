@@ -246,6 +246,11 @@ export interface SpotSettings {
    * sparkle spilling out of light shapes while dark edges stay clean.
    */
   ditherDirection?: DitherDirection
+  /**
+   * 0–1 scale on how many grains switch (default 1 = 50% at the boundary).
+   * Low density + a wide band = sparse glints rather than a dense fringe.
+   */
+  ditherDensity?: number
   /** Band half-width on each side of a boundary, in inches (default 0.05). */
   ditherWidthInches?: number
   /** Dither grain size in inches (default 0.008, ≈125 per inch). */
