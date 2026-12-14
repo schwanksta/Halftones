@@ -220,7 +220,7 @@ export function useHalftonePreview(
     return maybeDitherEdges(tiledPartition, spotSettings, outputSettings.widthInches)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tiledPartition, spotSettings.mosaic, spotSettings.ditherEdges, spotSettings.ditherWidthInches,
-      spotSettings.ditherGrainInches, spotSettings.ditherDirection, spotSettings.ditherDensity, spotSettings.smoothing, outputSettings.widthInches])
+      spotSettings.ditherGrainInches, spotSettings.ditherDirection, spotSettings.ditherDensity, spotSettings.ditherRound, spotSettings.smoothing, outputSettings.widthInches])
 
   // Build per-color channels from the partition, applying joint smoothing.
   // Cheap relative to classification, so retuning smoothing doesn't re-run LAB.

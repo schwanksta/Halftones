@@ -251,6 +251,8 @@ export interface SpotSettings {
    * Low density + a wide band = sparse glints rather than a dense fringe.
    */
   ditherDensity?: number
+  /** Draw dither grains as discs instead of squares (absent = squares). */
+  ditherRound?: boolean
   /** Band half-width on each side of a boundary, in inches (default 0.05). */
   ditherWidthInches?: number
   /** Dither grain size in inches (default 0.008, ≈125 per inch). */

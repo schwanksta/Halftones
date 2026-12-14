@@ -45,7 +45,18 @@ export interface DitherParams {
    * thresholds keep a sparse scatter evenly spaced.
    */
   density?: number
+  /**
+   * Round grains: each firing grain cell inks a disc of the cell's area
+   * centred on the cell, instead of the square cell. Ignored below
+   * ROUND_MIN_GRAIN_PX, where a disc can't be told from a square.
+   */
+  round?: boolean
 }
+
+/** Smallest grain (px) drawn as a disc; finer grains stay square. */
+export const ROUND_MIN_GRAIN_PX = 3
+/** Disc radius per grain px: πr² = grain², so coverage matches square grains. */
+const ROUND_RADIUS = 1 / Math.sqrt(Math.PI)
 
 export const DEFAULT_DITHER_WIDTH_INCHES = 0.05
 export const DITHER_WIDTH_MIN_INCHES = 0.01
@@ -69,7 +80,7 @@ export function ditherParamsFor(spot: SpotSettings, width: number, widthInches: 
   if (bandPx < 1) return null
   const grainPx = Math.max(1, (spot.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES) * ppi)
   const density = Math.min(1, Math.max(DITHER_DENSITY_MIN, spot.ditherDensity ?? DEFAULT_DITHER_DENSITY))
-  return { bandPx, grainPx, lighterOnly: spot.ditherDirection === 'lightIntoDark', density }
+  return { bandPx, grainPx, lighterOnly: spot.ditherDirection === 'lightIntoDark', density, round: spot.ditherRound ?? false }
 }
 
 const SQRT2 = Math.SQRT2
@@ -143,6 +154,22 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
   const outValues = new Uint8ClampedArray(values)
   const { bandPx, grainPx } = params
   const peak = 0.5 * (params.density ?? 1)
+  const round = (params.round ?? false) && grainPx >= ROUND_MIN_GRAIN_PX
+  const r2 = (grainPx * ROUND_RADIUS) ** 2
+  // Round: the pixel switches if it lies in the disc of any neighbouring cell
+  // that fires (the disc is a little wider than its cell, so check the 3×3).
+  // Each cell keeps its own blue-noise threshold, as for square grains.
+  const inFiringDisc = (x: number, y: number, p: number) => {
+    const cx = Math.floor(x / grainPx), cy = Math.floor(y / grainPx)
+    for (let dy = -1; dy <= 1; dy++) {
+      const oy = (cy + dy + 0.5) * grainPx - (y + 0.5)
+      for (let dx = -1; dx <= 1; dx++) {
+        const ox = (cx + dx + 0.5) * grainPx - (x + 0.5)
+        if (ox * ox + oy * oy <= r2 && p > blueNoiseAt(cx + dx, cy + dy)) return true
+      }
+    }
+    return false
+  }
   for (let y = 0; y < h; y++) {
     const cy = Math.floor(y / grainPx)
     for (let x = 0; x < w; x++) {
@@ -154,7 +181,7 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
       // Chance of switching to the neighbouring ink: `peak` (50% × density)
       // at the boundary, falling to 0 at the band's inner edge.
       const p = peak * (1 - d / bandPx)
-      if (p > blueNoiseAt(Math.floor(x / grainPx), cy)) {
+      if (round ? inFiringDisc(x, y, p) : p > blueNoiseAt(Math.floor(x / grainPx), cy)) {
         outLabels[i] = other[i]
         outValues[i] = otherVal[i]
       }

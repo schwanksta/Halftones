@@ -109,6 +109,26 @@ describe('applyEdgeDither', () => {
     }
   })
 
+  it('round grains: isolated grains are discs of about the cell\'s area', () => {
+    const g = 12
+    const out = applyEdgeDither(split(240, 240), { bandPx: 60, grainPx: g, density: 0.15, round: true, lighterOnly: true })
+    // Collect switched pixels (label 0 inside the right half) by grain cell.
+    const cells = new Map<string, { n: number; corner: boolean }>()
+    for (let y = 0; y < 240; y++) for (let x = 120 + g; x < 240; x++) {
+      if (out.labels[y * 240 + x] !== 0) continue
+      const key = `${Math.floor(x / g)},${Math.floor(y / g)}`
+      const c = cells.get(key) ?? { n: 0, corner: false }
+      c.n++
+      const lx = x % g, ly = y % g
+      if ((lx === 0 || lx === g - 1) && (ly === 0 || ly === g - 1)) c.corner = true
+      cells.set(key, c)
+    }
+    const full = [...cells.values()].filter((c) => c.n > g * g * 0.6)
+    expect(full.length).toBeGreaterThan(0)
+    // A disc never covers its cell's corners; a square grain would.
+    for (const c of full) expect(c.corner).toBe(false)
+  })
+
   it('leaves hand-edited pixels as they are', () => {
     const src = split(W, H)
     src.painted = new Uint32Array(W * H).fill(1)
@@ -126,8 +146,8 @@ describe('ditherParamsFor / maybeDitherEdges', () => {
   })
 
   it('converts inches to label-field pixels from width', () => {
-    expect(ditherParamsFor(on, 1000, 10)).toEqual({ bandPx: 10, grainPx: 1, lighterOnly: false, density: 1 })
-    expect(ditherParamsFor(on, 3000, 10)).toEqual({ bandPx: 30, grainPx: 3, lighterOnly: false, density: 1 })
+    expect(ditherParamsFor(on, 1000, 10)).toEqual({ bandPx: 10, grainPx: 1, lighterOnly: false, density: 1, round: false })
+    expect(ditherParamsFor(on, 3000, 10)).toEqual({ bandPx: 30, grainPx: 3, lighterOnly: false, density: 1, round: false })
     // Grain clamps to one pixel at low resolution.
     expect(ditherParamsFor(on, 200, 10)!.grainPx).toBe(1)
   })

@@ -181,6 +181,13 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
               onChange={(v) => update({ ditherGrainInches: v })}
               disabled={disabled}
             />
+            <ToggleRow
+              label="Round grains"
+              title="Print each dither grain as a round dot instead of a square. Needs a few pixels per grain at the output DPI to show; very fine grains stay square."
+              checked={settings.ditherRound ?? false}
+              onChange={(ditherRound) => update({ ditherRound })}
+              disabled={disabled}
+            />
             <SliderRow
               label="Density"
               title="How many grains scatter. 100% = a dense fringe (half and half right at the edge). Lower = fewer, isolated grains; pair a low density with a wider Width for sparse glints that reach farther from the edge."
