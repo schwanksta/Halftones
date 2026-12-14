@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyEdgeDither, ditherParamsFor, maybeDitherEdges, stampScatter, scatterOverlay } from './edge-dither'
+import { applyEdgeDither, ditherParamsFor, maybeDitherEdges, stampScatter, plateScatterOverlays, previewScatterOverlays } from './edge-dither'
 import type { SpotLabelData } from './spot-separation'
 import { DEFAULT_SPOT_SETTINGS } from '../types'
 
@@ -180,13 +180,61 @@ describe('stampScatter / scatterOverlay', () => {
     expect(inkOf(target)).toEqual([1, 0, 1, 1])
   })
 
-  it('builds an overlay of the differences, or null when there are none', () => {
-    ;(globalThis as Record<string, unknown>).ImageData ??= class {
-      data: Uint8ClampedArray
-      constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4) }
+})
+
+describe('preview scatter overlays', () => {
+  ;(globalThis as Record<string, unknown>).ImageData ??= class {
+    data: Uint8ClampedArray
+    constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4) }
+  }
+  // Three inks: 0 light, 1 mid, 2 dark.
+  const row = (labels: number[]): SpotLabelData => ({
+    width: labels.length, height: 1, labels: Int32Array.from(labels), values: new Uint8ClampedArray(labels.length),
+    labColorIds: ['a', 'b', 'c'], labColorL: [90, 50, 10], backgroundChannels: new Map(),
+  })
+  const all = new Set(['a', 'b', 'c'])
+  const px = (img: ImageData | undefined, i: number) => (img ? [img.data[i * 4], img.data[i * 4 + 3]] : undefined)
+
+  it('knockout: adds the new owner, removes the old', () => {
+    const o = plateScatterOverlays(row([2, 1]), row([0, 1]), all, { mode: 'knockout', manualOrder: false, reach: false })
+    expect(px(o.get('a'), 0)).toEqual([0, 255])
+    expect(px(o.get('c'), 0)).toEqual([255, 255])
+    expect(o.has('b')).toBe(false)
+    expect(px(o.get('a'), 1)).toEqual([0, 0])
+  })
+
+  it('build-up: removes the darker plates; lighter ones already print there', () => {
+    const o = plateScatterOverlays(row([2, 1]), row([0, 1]), all, { mode: 'buildup', manualOrder: false, reach: false })
+    expect(o.has('a')).toBe(false)
+    expect(px(o.get('b'), 0)).toEqual([255, 255])
+    expect(px(o.get('c'), 0)).toEqual([255, 255])
+  })
+
+  // 100 px over 1" = 100 ppi: a 0.02" grain is 2 source px; at zoom 4 it is 8 screen px.
+  const spot = { ...DEFAULT_SPOT_SETTINGS, ditherEdges: true, ditherWidthInches: 0.1, ditherGrainInches: 0.02,
+    ditherDirection: 'lightIntoDark' as const, ditherDensity: 0.5 }
+  const base = split(100, 100)
+
+  it('renders at screen resolution, with grains that scale with zoom', () => {
+    const o = previewScatterOverlays(base, spot, 1, { srcX: 30, srcY: 30, srcW: 40, srcH: 40, outW: 160, outH: 160 }, new Set(['a']))!
+    const img = o.get('a')!
+    expect(img.width).toBe(160)
+    // Grains only on the dark (right) side of the boundary at source x=50 → screen x=80.
+    let left = 0, right = 0
+    for (let y = 0; y < 160; y++) for (let x = 0; x < 160; x++) {
+      if (img.data[(y * 160 + x) * 4 + 3] === 0) continue
+      if (x < 80) left++; else right++
     }
-    expect(scatterOverlay(plate([1, 0]), plate([1, 0]))).toBeNull()
-    const o = scatterOverlay(plate([1, 1, 0]), plate([1, 0, 1]))!
-    expect(Array.from(o.data)).toEqual([0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 255])
+    expect(left).toBe(0)
+    expect(right).toBeGreaterThan(0)
+  })
+
+  it('keeps grains in place as the view pans', () => {
+    const r = (srcX: number) => previewScatterOverlays(base, spot, 1,
+      { srcX, srcY: 30, srcW: 40, srcH: 40, outW: 160, outH: 160 }, new Set(['a']))!.get('a')!
+    const a = r(30), b = r(35)   // pan 5 source px = 20 screen px
+    for (let y = 0; y < 160; y++) for (let x = 20; x < 160; x++) {
+      expect(a.data[(y * 160 + x) * 4 + 3]).toBe(b.data[(y * 160 + x - 20) * 4 + 3])
+    }
   })
 })

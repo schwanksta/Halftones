@@ -13,7 +13,7 @@ import { buildKeyPlateCanvas } from '../engine/key-plate'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
 import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
-import { maybeDitherEdges, scatterOverlay } from '../engine/edge-dither'
+import { maybeDitherEdges, previewScatterOverlays, ditherPreviewBase } from '../engine/edge-dither'
 import { separateChannels, compositeChannels } from '../engine/cmyk'
 import { applyTransforms } from '../engine/transform'
 import { dilateMask } from '../engine/dilate'
@@ -248,17 +248,41 @@ export function useHalftonePreview(
   }, [partition, spotSettings.smoothing, spotSettings.separationMode, spotSettings.buildupReachInches,
       transformed, outputSettings.widthInches, spotRenderModeSig, spotSettings.manualOrder])
 
-  // Dithered edges + vectorized flat plates: the same channels built from the
-  // partition BEFORE dithering. Vector outlines are traced from these (smooth
-  // edges), and the dither is overlaid as raster grains (flatScatterCanvases).
-  const anyVectorFlat = !spotSettings.mosaic && spotSettings.colors.some(
-    (c) => c.enabled && c.renderMode === 'flat' && (c.smooth ?? spotSettings.smoothFlat ?? false))
+  // Dithered edges + flat plates: the same channels built from the partition
+  // BEFORE dithering. Flat plates render from these (vector outlines are
+  // traced from them), and the render loop re-dithers the visible region at
+  // screen resolution and draws the grains on top (previewScatterOverlays) —
+  // at source resolution a print-sized grain is often under one pixel.
+  const anyFlat = spotSettings.colors.some((c) => c.enabled && c.renderMode === 'flat')
   const baseSpotChannels = useMemo(() => {
-    if (!tiledPartition || !partition || tiledPartition === partition || !anyVectorFlat) return null
+    if (!tiledPartition || !partition || tiledPartition === partition || !anyFlat) return null
     return buildChannelsFor(tiledPartition)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tiledPartition, partition, anyVectorFlat, spotSettings.smoothing, spotSettings.separationMode,
+  }, [tiledPartition, partition, anyFlat, spotSettings.smoothing, spotSettings.separationMode,
       spotSettings.buildupReachInches, transformed, outputSettings.widthInches, spotRenderModeSig, spotSettings.manualOrder])
+
+  // The undithered partition (despeckled) that the render loop re-dithers.
+  const ditherBase = useMemo(() => {
+    if (!baseSpotChannels || !tiledPartition) return null
+    return ditherPreviewBase(tiledPartition, spotSettings)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseSpotChannels, tiledPartition, spotSettings.smoothing])
+
+  const baseSpotChannelCanvases = useMemo(() => {
+    if (!baseSpotChannels) return null
+    const result = new Map<string, HTMLCanvasElement>()
+    for (const [id, data] of baseSpotChannels) {
+      const c = document.createElement('canvas')
+      c.width = data.width; c.height = data.height
+      c.getContext('2d')!.putImageData(data, 0, 0)
+      result.set(id, c)
+    }
+    return result
+  }, [baseSpotChannels])
+
+  // Last frame's screen-resolution dither overlays, reused while nothing that
+  // feeds them has changed (re-render for an unrelated reason, e.g. a color hex).
+  const scatterCacheRef = useRef<{ key: string; base: unknown; canvases: Map<string, HTMLCanvasElement> } | null>(null)
 
   // Underbase plate (source resolution) — union of inked area, choked. Extracted
   // per frame and composited under the colors.
@@ -391,26 +415,6 @@ export function useHalftonePreview(
   }, [halftoneSettings.colorMode, spotSettings.smoothFlat, spotSettings.smoothFlatStrength, spotSettings.mosaic,
       spotSettings.ditherEdges, spotSettings.separationMode, flatVectorSig, spotChannels, baseSpotChannels])
 
-  // Dither grains to draw over each vector-filled flat plate (source coords):
-  // black where the dither adds ink, white where it removes it.
-  const flatScatterCanvases = useMemo(() => {
-    if (!baseSpotChannels || !spotChannels || !flatVectorPaths) return null
-    const map = new Map<string, HTMLCanvasElement>()
-    for (const color of spotSettings.colors) {
-      if (!flatVectorPaths.has(color.id)) continue
-      const base = baseSpotChannels.get(color.id)
-      const dithered = spotChannels.get(color.id)
-      if (!base || !dithered) continue
-      const overlay = scatterOverlay(base, dithered, color.threshold ?? 0.5)
-      if (!overlay) continue
-      const c = document.createElement('canvas')
-      c.width = overlay.width; c.height = overlay.height
-      c.getContext('2d')!.putImageData(overlay, 0, 0)
-      map.set(color.id, c)
-    }
-    return map.size ? map : null
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseSpotChannels, spotChannels, flatVectorPaths])
 
   // ── Alpha boundary outline canvas ─────────────────────────────────────────
   //
@@ -711,9 +715,41 @@ export function useHalftonePreview(
           ? [...spotSettings.colors].sort((a, b) => b.lab[0] - a.lab[0])
           : spotSettings.colors
 
+        // Dithered edges on flat plates: grains for the visible region at
+        // screen resolution, drawn over each plate rendered undithered.
+        let scatter: Map<string, HTMLCanvasElement> | null = null
+        if (ditherBase) {
+          const plateIds = new Set(spotSettings.colors
+            .filter((c) => c.enabled && c.renderMode === 'flat').map((c) => c.id))
+          // Everything previewScatterOverlays reads besides ditherBase.
+          const key = [srcX, srcY, viewport.zoom, canvasW, canvasH, outputSettings.widthInches, [...plateIds].join(','),
+            spotSettings.ditherEdges, spotSettings.ditherWidthInches, spotSettings.ditherGrainInches,
+            spotSettings.ditherDirection, spotSettings.ditherDensity, spotSettings.ditherRound,
+            spotSettings.separationMode, spotSettings.manualOrder, spotSettings.buildupReachInches].join('|')
+          const cached = scatterCacheRef.current
+          if (cached && cached.key === key && cached.base === ditherBase) {
+            scatter = cached.canvases
+          } else {
+            const overlays = previewScatterOverlays(ditherBase, spotSettings, outputSettings.widthInches,
+              { srcX, srcY, srcW, srcH, outW: canvasW, outH: canvasH }, plateIds)
+            scatter = new Map()
+            for (const [id, img] of overlays ?? []) {
+              const c = document.createElement('canvas')
+              c.width = img.width; c.height = img.height
+              c.getContext('2d')!.putImageData(img, 0, 0)
+              scatter.set(id, c)
+            }
+            scatterCacheRef.current = { key, base: ditherBase, canvases: scatter }
+          }
+        }
+
         for (const color of orderedColors) {
           if (!color.enabled) continue
-          const chCanvas = spotChannelCanvases.get(color.id)
+          // Flat plates under dither render from the undithered channel; the
+          // grains are drawn on afterwards from `scatter`.
+          const ditheredFlat = scatter !== null && color.renderMode === 'flat'
+          const chCanvas = (ditheredFlat ? baseSpotChannelCanvases?.get(color.id) : undefined)
+            ?? spotChannelCanvases.get(color.id)
           if (!chCanvas) continue
 
           // Bleed: for background-type colors, expand the channel canvas outward
@@ -763,12 +799,6 @@ export function useHalftonePreview(
             bwCtx.setTransform(viewport.zoom, 0, 0, viewport.zoom, -srcX * viewport.zoom, -srcY * viewport.zoom)
             bwCtx.fillStyle = '#000000'
             bwCtx.fill(vec, 'evenodd')
-            const scatter = flatScatterCanvases?.get(color.id)
-            if (scatter) {
-              // Dithered edges: hard-edged grains over the smooth outline.
-              bwCtx.imageSmoothingEnabled = false
-              bwCtx.drawImage(scatter, 0, 0)
-            }
             bwCtx.restore()
           } else if (isFlat) {
             renderFlat(bwCtx, chRegionData, color.threshold)
@@ -781,6 +811,10 @@ export function useHalftonePreview(
               outputDpi: outputSettings.dpi,
             })
           }
+
+          // Dithered edges: hard-edged grains (screen resolution) over the plate.
+          const grains = ditheredFlat ? scatter!.get(color.id) : undefined
+          if (grains) bwCtx.drawImage(grains, 0, 0)
 
           // Merge the key plate's ink into this color's plate (one screen) when
           // The key's merge target resolves to this color — trapped/colorized together below.
@@ -897,7 +931,7 @@ export function useHalftonePreview(
     canvasRef, transformed, transformedCanvas, stippleCanvas,
     spotSettings.colors, spotSettings.vibrancy, spotSettings.trap, spotSettings.key,
     spotSettings.separationMode, spotSettings.substrate, spotSettings.underbase, spotSettings.manualOrder,
-    spotChannelCanvases, flatVectorPaths, flatScatterCanvases, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
+    spotChannelCanvases, baseSpotChannelCanvases, ditherBase, flatVectorPaths, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
     keyDotsKnockoutCanvas, keyStrokeKnockoutCanvas, keyEraseCanvas,
     maskOverlayCanvas, maskStrokeCanvas,
     editingColorId, editMasks, editMasksKeys, editsVersion,

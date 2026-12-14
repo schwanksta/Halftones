@@ -22,8 +22,8 @@
  * spread, no clumps. A grain finer than one pixel of the
  * label field (low-res preview) is clamped to one pixel.
  */
-import { SpotSettings } from '../types'
-import { smoothLabelField, type SpotLabelData } from './spot-separation'
+import { SpotSettings, SeparationMode } from '../types'
+import { smoothLabelField, plateRanks, type SpotLabelData } from './spot-separation'
 import { blueNoiseAt } from './blue-noise'
 
 export interface DitherParams {
@@ -51,6 +51,14 @@ export interface DitherParams {
    * ROUND_MIN_GRAIN_PX, where a disc can't be told from a square.
    */
   round?: boolean
+  /**
+   * Position of this field's (0,0) pixel in the grain grid's coordinates, in
+   * this field's pixels (default 0). The grid is anchored at the image origin;
+   * a field cut from part of the image (the preview's visible region) passes
+   * its offset so grains don't move as the view pans.
+   */
+  originX?: number
+  originY?: number
 }
 
 /** Smallest grain (px) drawn as a disc; finer grains stay square. */
@@ -153,13 +161,15 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
   const outLabels = new Int32Array(labels)
   const outValues = new Uint8ClampedArray(values)
   const { bandPx, grainPx } = params
+  const gx0 = params.originX ?? 0, gy0 = params.originY ?? 0
   const peak = 0.5 * (params.density ?? 1)
   const round = (params.round ?? false) && grainPx >= ROUND_MIN_GRAIN_PX
   const r2 = (grainPx * ROUND_RADIUS) ** 2
   // Round: the pixel switches if it lies in the disc of any neighbouring cell
   // that fires (the disc is a little wider than its cell, so check the 3×3).
   // Each cell keeps its own blue-noise threshold, as for square grains.
-  const inFiringDisc = (x: number, y: number, p: number) => {
+  const inFiringDisc = (fx: number, fy: number, p: number) => {
+    const x = fx + gx0, y = fy + gy0
     const cx = Math.floor(x / grainPx), cy = Math.floor(y / grainPx)
     for (let dy = -1; dy <= 1; dy++) {
       const oy = (cy + dy + 0.5) * grainPx - (y + 0.5)
@@ -171,7 +181,7 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
     return false
   }
   for (let y = 0; y < h; y++) {
-    const cy = Math.floor(y / grainPx)
+    const cy = Math.floor((y + gy0) / grainPx)
     for (let x = 0; x < w; x++) {
       const i = y * w + x
       const d = dist[i]
@@ -181,7 +191,7 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
       // Chance of switching to the neighbouring ink: `peak` (50% × density)
       // at the boundary, falling to 0 at the band's inner edge.
       const p = peak * (1 - d / bandPx)
-      if (round ? inFiringDisc(x, y, p) : p > blueNoiseAt(Math.floor(x / grainPx), cy)) {
+      if (round ? inFiringDisc(x, y, p) : p > blueNoiseAt(Math.floor((x + gx0) / grainPx), cy)) {
         outLabels[i] = other[i]
         outValues[i] = otherVal[i]
       }
@@ -219,21 +229,146 @@ export function stampScatter(target: ImageData, base: ImageData, dithered: Image
   }
 }
 
+// ─── Preview: dither the visible region at screen resolution ─────────────────
+//
+// The preview's label field is at source resolution, where a print-sized
+// grain is often under one pixel: Grain and Round grains would have nothing to
+// act on. For flat plates the preview instead renders each plate from the
+// UNdithered partition, then re-dithers just the visible region at screen
+// resolution and draws the per-plate differences over it.
+
+/** A source-pixel rectangle drawn into an outW×outH canvas (zoom = outW / srcW). */
+export interface PreviewRegion {
+  srcX: number
+  srcY: number
+  srcW: number
+  srcH: number
+  outW: number
+  outH: number
+}
+
 /**
- * The same differences as an overlay (preview): opaque black where the dither
- * adds ink, opaque white where it removes ink, transparent elsewhere — drawn
- * over the vector fill. Null when the plates agree everywhere.
+ * Overlays for `plateIds`, outW×outH, for the visible `region`: opaque black
+ * where the dither adds ink to a plate, opaque white where it removes it,
+ * transparent elsewhere. Plates with no change are omitted. Null when
+ * dithering is off. `base` is the despeckled, undithered partition at source
+ * resolution (see ditherPreviewBase).
  */
-export function scatterOverlay(base: ImageData, dithered: ImageData, threshold = 0.5): ImageData | null {
-  const t = threshold * 255
-  const b = base.data, d = dithered.data
-  let out: ImageData | null = null
-  for (let p = 0; p < d.length; p += 4) {
-    const ink = d[p] < t
-    if ((b[p] < t) === ink) continue
-    if (!out) out = new ImageData(base.width, base.height)
-    const v = ink ? 0 : 255
-    out.data[p] = v; out.data[p + 1] = v; out.data[p + 2] = v; out.data[p + 3] = 255
+export function previewScatterOverlays(
+  base: SpotLabelData, spot: SpotSettings, widthInches: number,
+  region: PreviewRegion, plateIds: ReadonlySet<string>,
+): Map<string, ImageData> | null {
+  if (plateIds.size === 0) return null
+  const srcPpi = base.width / Math.max(0.01, widthInches)
+  const srcParams = ditherParamsFor(spot, base.width, widthInches)
+  if (!srcParams) return null
+  const zoom = region.outW / region.srcW
+  const bandPx = srcParams.bandPx * zoom
+  const grainPx = Math.max(1, (spot.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES) * srcPpi * zoom)
+  if (bandPx < 1) return null
+
+  // Pad by the band (+ a grain) so distances near the viewport edge see
+  // boundaries just outside it.
+  const pad = Math.ceil(bandPx + grainPx) + 1
+  const W = region.outW + 2 * pad, H = region.outH + 2 * pad
+  const n = W * H
+  const labels = new Int32Array(n)
+  const values = new Uint8ClampedArray(n)
+  const painted = base.painted ? new Uint32Array(n) : undefined
+  const erased = base.erased ? new Uint32Array(n) : undefined
+  // Nearest-neighbour sample of the source field; outside the image = unowned.
+  const colSrc = new Int32Array(W)
+  for (let X = 0; X < W; X++) {
+    colSrc[X] = Math.floor(region.srcX + (X - pad + 0.5) / zoom)
+  }
+  for (let Y = 0; Y < H; Y++) {
+    const sy = Math.floor(region.srcY + (Y - pad + 0.5) / zoom)
+    const rowOk = sy >= 0 && sy < base.height
+    for (let X = 0; X < W; X++) {
+      const o = Y * W + X
+      const sx = colSrc[X]
+      if (!rowOk || sx < 0 || sx >= base.width) { labels[o] = -1; continue }
+      const i = sy * base.width + sx
+      labels[o] = base.labels[i]
+      values[o] = base.values[i]
+      if (painted) painted[o] = base.painted![i]
+      if (erased) erased[o] = base.erased![i]
+    }
+  }
+  const field: SpotLabelData = { ...base, width: W, height: H, labels, values, painted, erased, presmoothed: true }
+  const dithered = applyEdgeDither(field, {
+    ...srcParams, bandPx, grainPx,
+    originX: region.srcX * zoom - pad, originY: region.srcY * zoom - pad,
+  })
+  const full = plateScatterOverlays(field, dithered, plateIds, {
+    mode: spot.separationMode ?? 'knockout',
+    manualOrder: spot.manualOrder ?? false,
+    reach: (spot.buildupReachInches ?? 0) > 0,
+  })
+  const out = new Map<string, ImageData>()
+  for (const [id, img] of full) {
+    const crop = new ImageData(region.outW, region.outH)
+    for (let y = 0; y < region.outH; y++) {
+      const from = ((y + pad) * W + pad) * 4
+      crop.data.set(img.data.subarray(from, from + region.outW * 4), y * region.outW * 4)
+    }
+    out.set(id, crop)
   }
   return out
+}
+
+/**
+ * The partition the preview re-dithers: undithered, with Despeckle already
+ * applied at source resolution (as the dither itself does), marked so it
+ * isn't smoothed again.
+ */
+export function ditherPreviewBase(beforeDither: SpotLabelData, spot: SpotSettings): SpotLabelData {
+  if (beforeDither.tiled || beforeDither.presmoothed) return beforeDither
+  return {
+    ...beforeDither, presmoothed: true,
+    labels: smoothLabelField(beforeDither.labels, beforeDither.width, beforeDither.height,
+      beforeDither.labColorIds.length, (spot.smoothing ?? 0) / 100),
+  }
+}
+
+/**
+ * Per-plate differences between an undithered partition and its dithered
+ * version (same size): opaque black where a plate gains ink, opaque white
+ * where it loses it, transparent elsewhere. Plates with no change are omitted.
+ *
+ * Plate membership follows buildSpotChannels: knockout inks the owner only;
+ * build-up inks every plate printed at or before the owner. With a limited
+ * build-up reach, plates lighter than the new owner are left as they were
+ * (whether they reach there depends on distance, which this doesn't know);
+ * painting white where a plate was already paper is harmless.
+ */
+export function plateScatterOverlays(
+  base: SpotLabelData, dithered: SpotLabelData, plateIds: ReadonlySet<string>,
+  opts: { mode: SeparationMode; manualOrder: boolean; reach: boolean },
+): Map<string, ImageData> {
+  const { width: w, height: h, labColorIds } = base
+  const nc = labColorIds.length
+  const rank = opts.mode === 'buildup' && nc > 1 ? plateRanks(base.labColorL, opts.manualOrder) : null
+  const plates = labColorIds.map((id, k) => (plateIds.has(id) ? k : -1)).filter((k) => k >= 0)
+  const out: (ImageData | null)[] = new Array(nc).fill(null)
+  const b = base.labels, d = dithered.labels
+  for (let i = 0; i < b.length; i++) {
+    const from = b[i], to = d[i]
+    if (from === to || from < 0 || to < 0) continue
+    for (const k of plates) {
+      let before: boolean, after: boolean
+      if (!rank) { before = k === from; after = k === to }
+      else {
+        before = rank[k] <= rank[from]
+        after = k === to || (rank[k] <= rank[to] && (opts.reach ? before : true))
+      }
+      if (before === after) continue
+      const img = out[k] ?? (out[k] = new ImageData(w, h))
+      const p = i * 4, v = after ? 0 : 255
+      img.data[p] = v; img.data[p + 1] = v; img.data[p + 2] = v; img.data[p + 3] = 255
+    }
+  }
+  const map = new Map<string, ImageData>()
+  for (const k of plates) if (out[k]) map.set(labColorIds[k], out[k]!)
+  return map
 }
