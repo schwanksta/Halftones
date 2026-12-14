@@ -44,6 +44,12 @@ export interface SpotColor {
    * Only meaningful when `type === 'background'`.
    */
   bleedPct?: number
+  /**
+   * Ink opacity, 0–1, for the preview and color proof only (plates are
+   * unaffected). Below 1 the ink partly filters what's printed under it
+   * instead of covering it — see engine/ink-blend.ts. Absent = 1 (opaque).
+   */
+  opacity?: number
   /** @deprecated legacy inches-based bleed; superseded by bleedPct. */
   bleedInches?: number
   /**

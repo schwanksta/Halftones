@@ -199,6 +199,15 @@ export function InkRow({
         />
       )}
 
+      <SliderRow
+        label="Opacity"
+        title="How opaque this ink is, for the preview and color proof only (plates don't change). 100% covers what's printed under it; lower lets it act partly like stained glass, tinting and darkening the inks below — e.g. a transparent light ink printed over a dark one. A rough guide: match it to a printed swatch."
+        value={color.opacity ?? 1}
+        min={0} max={1} step={0.01} percent
+        onChange={(v) => onChange({ opacity: v })}
+        disabled={disabled}
+      />
+
       {/* Per-color trap override.  color.trap == null → inherit global. */}
       <div className="control-row" title="Per-color trap override (px). Drag to override the global trap value for this color only.">
         <span>

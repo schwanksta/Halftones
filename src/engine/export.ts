@@ -15,6 +15,7 @@ import { traceBinaryMask, polygonsToPath2D } from './vectorize'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, scaleEditMasks, keyEraseKnockoutCanvas } from './layer-edits'
 import { maybeApplyMosaic } from './mosaic'
 import { maybeDitherEdges, stampScatter } from './edge-dither'
+import { blendInk, inkOpacity, flattenOver } from './ink-blend'
 import type { SpotLabelData } from './spot-separation'
 
 /** Whether a color's flat plate should be vectorized: per-color override wins
@@ -821,8 +822,29 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
       const maskCanvas = trap > 0 ? dilateMask(offCanvas, trap) : offCanvas
       const maskCtx = maskCanvas.getContext('2d')!
       const displayHex = boostSaturation(color.hex, spotSettings.vibrancy ?? 0)
-      const colored = colorizeForOverlay(
-        maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height), displayHex)
+      const maskData = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height)
+      const opacity = inkOpacity(color)
+      if (opacity < 1) {
+        // Part-transparent ink: blend against what's printed so far. Bleed
+        // layers draw straight onto the (opaque, substrate-filled) proof
+        // canvas; the rest onto imgCanvas, which is transparent where nothing
+        // has printed yet, so flatten it over the proof canvas first.
+        if (color.type === 'background' && bleedPx > 0) {
+          const x = mL - bleedPx, y = mT - bleedPx
+          const below = proofCtx.getImageData(x, y, maskData.width, maskData.height)
+          blendInk(below, maskData, displayHex, opacity)
+          proofCtx.putImageData(below, x, y)
+        } else {
+          const below = flattenOver(imgCtx.getImageData(0, 0, targetW, targetH),
+            proofCtx.getImageData(mL, mT, targetW, targetH))
+          blendInk(below.composite, maskData, displayHex, opacity)
+          // Keep imgCanvas transparent where nothing has printed, so bleed
+          // layers drawn later on the proof canvas still show there.
+          imgCtx.putImageData(below.restore(), 0, 0)
+        }
+        continue
+      }
+      const colored = colorizeForOverlay(maskData, displayHex)
       const overlayCanvas = document.createElement('canvas')
       overlayCanvas.width = maskCanvas.width
       overlayCanvas.height = maskCanvas.height

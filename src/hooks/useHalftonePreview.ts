@@ -13,6 +13,7 @@ import { buildKeyPlateCanvas } from '../engine/key-plate'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
 import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
+import { blendInk, inkOpacity } from '../engine/ink-blend'
 import { maybeDitherEdges, previewScatterOverlays, ditherPreviewBase } from '../engine/edge-dither'
 import { separateChannels, compositeChannels } from '../engine/cmyk'
 import { applyTransforms } from '../engine/transform'
@@ -838,6 +839,14 @@ export function useHalftonePreview(
           // Colorize and composite (ink → spot color opaque, paper → transparent)
           const displayHex = boostSaturation(color.hex, spotSettings.vibrancy ?? 0)
           const maskData = maskCanvas.getContext('2d')!.getImageData(0, 0, canvasW, canvasH)
+          const opacity = inkOpacity(color)
+          if (opacity < 1) {
+            // Part-transparent ink: blend against what's printed so far.
+            const below = offCtx.getImageData(0, 0, canvasW, canvasH)
+            blendInk(below, maskData, displayHex, opacity)
+            offCtx.putImageData(below, 0, 0)
+            continue
+          }
           const colored = colorizeSpot(maskData, displayHex)
           const colorCanvas = document.createElement('canvas')
           colorCanvas.width = canvasW; colorCanvas.height = canvasH

@@ -172,6 +172,11 @@ src/
 - `src/engine/dot-settings.test.ts` extracts the GLSL `applyDotSettings()` from `FRAG_PRELUDE`, transliterates it to JS, and checks it against the CPU version over a grid of settings — if you change one side, `npm test` fails until the other matches. The transliteration is regex-based (`float x =` → `let`, `pow/min/max` → `Math.*`), so keep that GLSL function to plain scalar float math
 - All tone-curve uniforms (`uHalftoneGamma`, `uShadowBoost`, `uHighlightBoost`) and dot uniforms (`uMinDot`, `uMaxDot`, `uDotGain`, `uDotSize`) must be uploaded in `render.ts` — adding new controls to `dot-settings.ts` requires parallel updates to the GLSL and uniform uploads
 
+### Ink Opacity (preview + color proof only)
+- `SpotColor.opacity` (0–1, absent = 1). `blendInk()` in `engine/ink-blend.ts`: inked pixel = `o·c + (1−o)·c·below` (cover + multiply), weighted by plate coverage. Plates/PNGs/PDF ignore it
+- Preview: in the spot color loop, an ink below 100% blends into `offCtx`'s pixels instead of drawImage. Proof: `imgCanvas` is transparent over the substrate-filled `proofCanvas`, so `flattenOver()` composites it first and `restore()` hands back a layer (transparent where nothing printed). Underbase and key plate are always opaque
+- Meant for dark→light build-up (manual order) with transparent inks; design note in `docs/superpowers/specs/2026-12-14-ink-opacity-design.md`
+
 ### Colors (preview only)
 - `fgColor`/`bgColor` in `HalftoneSettings` — ink/paper color pickers
 - `invert` swaps them at render time
