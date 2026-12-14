@@ -13,7 +13,7 @@ import { buildKeyPlateCanvas } from '../engine/key-plate'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
 import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
-import { maybeDitherEdges, scatterOverlay } from '../engine/edge-dither'
+import { maybeDitherEdges, previewScatterOverlays } from '../engine/edge-dither'
 import { separateChannels, compositeChannels } from '../engine/cmyk'
 import { applyTransforms } from '../engine/transform'
 import { dilateMask } from '../engine/dilate'
@@ -250,7 +250,7 @@ export function useHalftonePreview(
 
   // Dithered edges + vectorized flat plates: the same channels built from the
   // partition BEFORE dithering. Vector outlines are traced from these (smooth
-  // edges), and the dither is overlaid as raster grains (flatScatterCanvases).
+  // edges), and the dither is overlaid as raster grains (flatScatter).
   const anyVectorFlat = !spotSettings.mosaic && spotSettings.colors.some(
     (c) => c.enabled && c.renderMode === 'flat' && (c.smooth ?? spotSettings.smoothFlat ?? false))
   const baseSpotChannels = useMemo(() => {
@@ -391,26 +391,27 @@ export function useHalftonePreview(
   }, [halftoneSettings.colorMode, spotSettings.smoothFlat, spotSettings.smoothFlatStrength, spotSettings.mosaic,
       spotSettings.ditherEdges, spotSettings.separationMode, flatVectorSig, spotChannels, baseSpotChannels])
 
-  // Dither grains to draw over each vector-filled flat plate (source coords):
-  // black where the dither adds ink, white where it removes it.
-  const flatScatterCanvases = useMemo(() => {
-    if (!baseSpotChannels || !spotChannels || !flatVectorPaths) return null
-    const map = new Map<string, HTMLCanvasElement>()
-    for (const color of spotSettings.colors) {
-      if (!flatVectorPaths.has(color.id)) continue
-      const base = baseSpotChannels.get(color.id)
-      const dithered = spotChannels.get(color.id)
-      if (!base || !dithered) continue
-      const overlay = scatterOverlay(base, dithered, color.threshold ?? 0.5)
-      if (!overlay) continue
+  // Dither grains to draw over each vector-filled flat plate: black where the
+  // dither adds ink, white where it removes it. Dithered on an upscaled copy of
+  // the partition — at source resolution a print-sized grain is often ~1 px and
+  // the scatter barely shows. `scale` = overlay px per source px.
+  const flatScatter = useMemo(() => {
+    if (!tiledPartition || !flatVectorPaths || !spotSettings.ditherEdges) return null
+    const res = previewScatterOverlays(tiledPartition, spotSettings, outputSettings.widthInches,
+      new Set(flatVectorPaths.keys()))
+    if (!res || res.overlays.size === 0) return null
+    const canvases = new Map<string, HTMLCanvasElement>()
+    for (const [id, img] of res.overlays) {
       const c = document.createElement('canvas')
-      c.width = overlay.width; c.height = overlay.height
-      c.getContext('2d')!.putImageData(overlay, 0, 0)
-      map.set(color.id, c)
+      c.width = img.width; c.height = img.height
+      c.getContext('2d')!.putImageData(img, 0, 0)
+      canvases.set(id, c)
     }
-    return map.size ? map : null
+    return { scale: res.scale, canvases }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseSpotChannels, spotChannels, flatVectorPaths])
+  }, [tiledPartition, flatVectorPaths, spotSettings.ditherEdges, spotSettings.ditherWidthInches,
+      spotSettings.ditherGrainInches, spotSettings.ditherDirection, spotSettings.smoothing, spotSettings.mosaic,
+      spotSettings.separationMode, spotSettings.manualOrder, spotSettings.buildupReachInches, outputSettings.widthInches])
 
   // ── Alpha boundary outline canvas ─────────────────────────────────────────
   //
@@ -763,11 +764,11 @@ export function useHalftonePreview(
             bwCtx.setTransform(viewport.zoom, 0, 0, viewport.zoom, -srcX * viewport.zoom, -srcY * viewport.zoom)
             bwCtx.fillStyle = '#000000'
             bwCtx.fill(vec, 'evenodd')
-            const scatter = flatScatterCanvases?.get(color.id)
+            const scatter = flatScatter?.canvases.get(color.id)
             if (scatter) {
               // Dithered edges: hard-edged grains over the smooth outline.
               bwCtx.imageSmoothingEnabled = false
-              bwCtx.drawImage(scatter, 0, 0)
+              bwCtx.drawImage(scatter, 0, 0, scatter.width / flatScatter!.scale, scatter.height / flatScatter!.scale)
             }
             bwCtx.restore()
           } else if (isFlat) {
@@ -897,7 +898,7 @@ export function useHalftonePreview(
     canvasRef, transformed, transformedCanvas, stippleCanvas,
     spotSettings.colors, spotSettings.vibrancy, spotSettings.trap, spotSettings.key,
     spotSettings.separationMode, spotSettings.substrate, spotSettings.underbase, spotSettings.manualOrder,
-    spotChannelCanvases, flatVectorPaths, flatScatterCanvases, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
+    spotChannelCanvases, flatVectorPaths, flatScatter, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
     keyDotsKnockoutCanvas, keyStrokeKnockoutCanvas, keyEraseCanvas,
     maskOverlayCanvas, maskStrokeCanvas,
     editingColorId, editMasks, editMasksKeys, editsVersion,
