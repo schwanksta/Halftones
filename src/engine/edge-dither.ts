@@ -22,8 +22,8 @@
  * spread, no clumps. A grain finer than one pixel of the
  * label field (low-res preview) is clamped to one pixel.
  */
-import { SpotSettings, SeparationMode } from '../types'
-import { smoothLabelField, plateRanks, type SpotLabelData } from './spot-separation'
+import { SpotSettings } from '../types'
+import { smoothLabelField, type SpotLabelData } from './spot-separation'
 import { blueNoiseAt } from './blue-noise'
 
 export interface DitherParams {
@@ -181,121 +181,21 @@ export function stampScatter(target: ImageData, base: ImageData, dithered: Image
   }
 }
 
-// ─── Preview: supersampled scatter overlay ────────────────────────────────────
-//
-// The preview's label field is at source resolution, where a print-sized grain
-// is often about one pixel: the scatter is too fine and sparse to see. For
-// vectorized flat plates the preview instead dithers an upscaled copy of the
-// partition and draws the differences as an overlay over the vector fill.
-// The grain grid is anchored in inches, so the pattern tracks the export's.
-
-/** Cap on the upscaled field, in pixels (the dither holds a few arrays of this size). */
-const PREVIEW_SCATTER_MAX_PX = 8_000_000
-/** Upscale until one grain is at least this many pixels. */
-const PREVIEW_MIN_GRAIN_PX = 3
-
-/** Integer upscale factor for the preview scatter (1 = source resolution is fine). */
-export function previewScatterScale(spot: SpotSettings, width: number, height: number, widthInches: number): number {
-  const ppi = width / Math.max(0.01, widthInches)
-  const grainPx = (spot.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES) * ppi
-  const want = Math.ceil(PREVIEW_MIN_GRAIN_PX / Math.max(1e-6, grainPx))
-  const cap = Math.floor(Math.sqrt(PREVIEW_SCATTER_MAX_PX / Math.max(1, width * height)))
-  return Math.max(1, Math.min(want, cap))
-}
-
-/** Nearest-neighbour upscale of a label field by an integer factor. */
-export function upscaleLabels(ld: SpotLabelData, k: number): SpotLabelData {
-  if (k <= 1) return ld
-  const { width: w, height: h } = ld
-  const W = w * k, H = h * k
-  const labels = new Int32Array(W * H)
-  const values = new Uint8ClampedArray(W * H)
-  const painted = ld.painted ? new Uint32Array(W * H) : undefined
-  const erased = ld.erased ? new Uint32Array(W * H) : undefined
-  for (let Y = 0; Y < H; Y++) {
-    const row = Math.floor(Y / k) * w
-    for (let X = 0; X < W; X++) {
-      const i = row + Math.floor(X / k), o = Y * W + X
-      labels[o] = ld.labels[i]
-      values[o] = ld.values[i]
-      if (painted) painted[o] = ld.painted![i]
-      if (erased) erased[o] = ld.erased![i]
-    }
-  }
-  return { ...ld, width: W, height: H, labels, values, painted, erased }
-}
-
 /**
- * Dither overlays for the given flat plates, from an undithered partition and
- * its dithered version (same size): opaque black where the dither adds ink to
- * a plate, opaque white where it removes it, transparent elsewhere. Plates
- * with no change are omitted.
- *
- * Plate membership follows buildSpotChannels: knockout inks the owner only;
- * build-up inks every plate printed at or before the owner. With a limited
- * build-up reach, plates lighter than the new owner are left as they were
- * (whether they reach there depends on distance, which the overlay doesn't
- * know); painting white where a plate already was paper is harmless.
+ * The same differences as an overlay (preview): opaque black where the dither
+ * adds ink, opaque white where it removes ink, transparent elsewhere — drawn
+ * over the vector fill. Null when the plates agree everywhere.
  */
-export function plateScatterOverlays(
-  base: SpotLabelData, dithered: SpotLabelData, plateIds: ReadonlySet<string>,
-  opts: { mode: SeparationMode; manualOrder: boolean; reach: boolean },
-): Map<string, ImageData> {
-  const { width: w, height: h, labColorIds } = base
-  const nc = labColorIds.length
-  const rank = opts.mode === 'buildup' && nc > 1 ? plateRanks(base.labColorL, opts.manualOrder) : null
-  const plates = labColorIds.map((id, k) => (plateIds.has(id) ? k : -1)).filter((k) => k >= 0)
-  const out: (ImageData | null)[] = new Array(nc).fill(null)
-  const set = (k: number, i: number, ink: boolean) => {
-    let img = out[k]
-    if (!img) img = out[k] = new ImageData(w, h)
-    const p = i * 4, v = ink ? 0 : 255
-    img.data[p] = v; img.data[p + 1] = v; img.data[p + 2] = v; img.data[p + 3] = 255
+export function scatterOverlay(base: ImageData, dithered: ImageData, threshold = 0.5): ImageData | null {
+  const t = threshold * 255
+  const b = base.data, d = dithered.data
+  let out: ImageData | null = null
+  for (let p = 0; p < d.length; p += 4) {
+    const ink = d[p] < t
+    if ((b[p] < t) === ink) continue
+    if (!out) out = new ImageData(base.width, base.height)
+    const v = ink ? 0 : 255
+    out.data[p] = v; out.data[p + 1] = v; out.data[p + 2] = v; out.data[p + 3] = 255
   }
-  const b = base.labels, d = dithered.labels
-  for (let i = 0; i < b.length; i++) {
-    const from = b[i], to = d[i]
-    if (from === to || from < 0 || to < 0) continue
-    for (const k of plates) {
-      let before: boolean, after: boolean
-      if (!rank) { before = k === from; after = k === to }
-      else {
-        before = rank[k] <= rank[from]
-        after = k === to || (rank[k] <= rank[to] && (opts.reach ? before : true))
-      }
-      if (before !== after) set(k, i, after)
-    }
-  }
-  const map = new Map<string, ImageData>()
-  for (const k of plates) if (out[k]) map.set(labColorIds[k], out[k]!)
-  return map
-}
-
-/**
- * Preview overlays for vectorized flat plates (see above), at `scale`× the
- * partition's resolution. `beforeDither` is the partition the preview dithers
- * (after edits and mosaic). Null when dithering is off.
- */
-export function previewScatterOverlays(
-  beforeDither: SpotLabelData, spot: SpotSettings, widthInches: number, plateIds: ReadonlySet<string>,
-): { scale: number; overlays: Map<string, ImageData> } | null {
-  if (plateIds.size === 0 || !ditherParamsFor(spot, beforeDither.width, widthInches)) return null
-  const scale = previewScatterScale(spot, beforeDither.width, beforeDither.height, widthInches)
-  // Despeckle at source resolution (as the dither and buildSpotChannels do),
-  // then upscale; the upscaled copy is marked so it isn't smoothed again.
-  const smoothed: SpotLabelData = beforeDither.tiled || beforeDither.presmoothed ? beforeDither : {
-    ...beforeDither, presmoothed: true,
-    labels: smoothLabelField(beforeDither.labels, beforeDither.width, beforeDither.height,
-      beforeDither.labColorIds.length, (spot.smoothing ?? 0) / 100),
-  }
-  const up = upscaleLabels(smoothed, scale)
-  const params = ditherParamsFor(spot, up.width, widthInches)
-  if (!params) return null
-  const dithered = applyEdgeDither(up, params)
-  const overlays = plateScatterOverlays(up, dithered, plateIds, {
-    mode: spot.separationMode ?? 'knockout',
-    manualOrder: spot.manualOrder ?? false,
-    reach: (spot.buildupReachInches ?? 0) > 0,
-  })
-  return { scale, overlays }
+  return out
 }
