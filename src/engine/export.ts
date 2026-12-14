@@ -14,14 +14,15 @@ import { buildKeyPlateCanvas, buildExportEdgeMask } from './key-plate'
 import { traceBinaryMask, polygonsToPath2D } from './vectorize'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, scaleEditMasks, keyEraseKnockoutCanvas } from './layer-edits'
 import { maybeApplyMosaic } from './mosaic'
-import { maybeDitherEdges } from './edge-dither'
+import { maybeDitherEdges, stampScatter } from './edge-dither'
+import type { SpotLabelData } from './spot-separation'
 
 /** Whether a color's flat plate should be vectorized: per-color override wins
  *  over the global toggle. */
 function smoothFor(color: SpotColor, spotSettings: SpotSettings): boolean {
-  // Mosaic tiles are already axis-aligned, so tracing would only round them;
-  // dithered edges would be traced dot by dot.
-  if (spotSettings.mosaic || spotSettings.ditherEdges) return false
+  // Mosaic tiles are already axis-aligned, so tracing would only round them.
+  // (Dithered edges trace the undithered plate — see fillFlatVector's `base`.)
+  if (spotSettings.mosaic) return false
   return color.smooth ?? spotSettings.smoothFlat ?? false
 }
 
@@ -34,11 +35,33 @@ function smoothFor(color: SpotColor, spotSettings: SpotSettings): boolean {
 function fillFlatVector(
   ctx: CanvasRenderingContext2D, w: number, h: number,
   mask: ImageData, threshold: number, strength: number,
+  /** Dithered edges: the same plate built without the dither. The outline is
+   *  traced from it and the dither grains (where `mask` differs) stamped on. */
+  base?: ImageData | null,
 ): void {
-  const path = polygonsToPath2D(traceBinaryMask(mask, { threshold, strength }))
+  const path = polygonsToPath2D(traceBinaryMask(base ?? mask, { threshold, strength }))
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h)
   ctx.fillStyle = '#000000'
   ctx.fill(path, 'evenodd')
+  if (base) {
+    const img = ctx.getImageData(0, 0, w, h)
+    stampScatter(img, base, mask, threshold)
+    ctx.putImageData(img, 0, 0)
+  }
+}
+
+/**
+ * Plates built from the partition before dithering, for colors that vectorize
+ * (their outline is traced from these). Null when dither is off or no flat
+ * plate vectorizes, so the extra channel build only happens when needed.
+ */
+function unditheredChannels(
+  beforeDither: SpotLabelData, dithered: SpotLabelData, spotSettings: SpotSettings,
+  build: (ld: SpotLabelData) => Map<string, ImageData>,
+): Map<string, ImageData> | null {
+  if (beforeDither === dithered) return null
+  const any = spotSettings.colors.some((c) => c.enabled && c.renderMode === 'flat' && smoothFor(c, spotSettings))
+  return any ? build(beforeDither) : null
 }
 
 /** Effective trap (px at export DPI) for a color — per-color override wins. */
@@ -201,11 +224,12 @@ async function renderSpotChannelCanvases(
     ? activeEditMasks(options.editMasks, options.editMasksKeys ?? {}, transformSettings) : null
   const scaledEditMasks = liveEditMasks && liveEditMasks.size > 0
     ? scaleEditMasks(liveEditMasks, targetWidth, targetHeight) : null
-  const edited = maybeDitherEdges(maybeApplyMosaic(scaledEditMasks
+  const beforeDither = maybeApplyMosaic(scaledEditMasks
     ? applyLabelEdits(labelData, scaledEditMasks, spotSettings.colors, {
         mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,
       })
-    : labelData, spotSettings, outputSettings.widthInches), spotSettings, outputSettings.widthInches)
+    : labelData, spotSettings, outputSettings.widthInches)
+  const edited = maybeDitherEdges(beforeDither, spotSettings, outputSettings.widthInches)
 
   const reachPx = (spotSettings.buildupReachInches ?? 0) > 0
     ? Math.max(1, Math.round(spotSettings.buildupReachInches! * outputSettings.dpi))
@@ -213,7 +237,10 @@ async function renderSpotChannelCanvases(
   const halftoneIds = new Set(
     spotSettings.colors.filter(c => c.renderMode === 'halftone' && c.type !== 'background').map(c => c.id),
   )
-  const channels = buildSpotChannels(edited, (spotSettings.smoothing ?? 0) / 100, spotSettings.separationMode ?? 'knockout', reachPx, halftoneIds, spotSettings.manualOrder ?? false)
+  const buildChannels = (ld: SpotLabelData) =>
+    buildSpotChannels(ld, (spotSettings.smoothing ?? 0) / 100, spotSettings.separationMode ?? 'knockout', reachPx, halftoneIds, spotSettings.manualOrder ?? false)
+  const channels = buildChannels(edited)
+  const baseChannels = unditheredChannels(beforeDither, edited, spotSettings, buildChannels)
   const enabledColors = spotSettings.colors.filter((c) => c.enabled)
 
   const radialCenter = {
@@ -333,7 +360,8 @@ async function renderSpotChannelCanvases(
     if (isFlat && smoothFor(color, spotSettings) && bleedPx === 0) {
       // Vectorize the flat mask for smooth (non-staircased) edges. Bleed plates
       // fall back to raster fill (their edge runs off into the trimmed margin).
-      fillFlatVector(ctx, renderW, renderH, channelData, color.threshold, spotSettings.smoothFlatStrength ?? 50)
+      fillFlatVector(ctx, renderW, renderH, channelData, color.threshold, spotSettings.smoothFlatStrength ?? 50,
+        baseChannels?.get(color.id))
     } else if (isFlat) {
       renderFlat(ctx, effectiveChannelData, color.threshold)
     } else {
@@ -643,11 +671,12 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
       ? activeEditMasks(options.editMasks, options.editMasksKeys ?? {}, transformSettings) : null
     const proofScaledEditMasks = proofLiveEditMasks && proofLiveEditMasks.size > 0
       ? scaleEditMasks(proofLiveEditMasks, targetW, targetH) : null
-    const editedProofLabels = maybeDitherEdges(maybeApplyMosaic(proofScaledEditMasks
+    const proofBeforeDither = maybeApplyMosaic(proofScaledEditMasks
       ? applyLabelEdits(proofLabelData, proofScaledEditMasks, spotSettings.colors, {
           mode: spotSettings.separationMode, manualOrder: spotSettings.manualOrder,
         })
-      : proofLabelData, spotSettings, outputSettings.widthInches), spotSettings, outputSettings.widthInches)
+      : proofLabelData, spotSettings, outputSettings.widthInches)
+    const editedProofLabels = maybeDitherEdges(proofBeforeDither, spotSettings, outputSettings.widthInches)
 
     const proofReachPx = (spotSettings.buildupReachInches ?? 0) > 0
       ? Math.max(1, Math.round(spotSettings.buildupReachInches! * dpi))
@@ -656,7 +685,10 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
       spotSettings.colors.filter(c => c.renderMode === 'halftone' && c.type !== 'background').map(c => c.id),
     )
     const manualOrder = spotSettings.manualOrder ?? false
-    const channels = buildSpotChannels(editedProofLabels, (spotSettings.smoothing ?? 0) / 100, spotSettings.separationMode ?? 'knockout', proofReachPx, halftoneIds, manualOrder)
+    const buildProofChannels = (ld: SpotLabelData) =>
+      buildSpotChannels(ld, (spotSettings.smoothing ?? 0) / 100, spotSettings.separationMode ?? 'knockout', proofReachPx, halftoneIds, manualOrder)
+    const channels = buildProofChannels(editedProofLabels)
+    const proofBaseChannels = unditheredChannels(proofBeforeDither, editedProofLabels, spotSettings, buildProofChannels)
     // Build-up overprints, so paint light→dark (darkest opaque ink ends up on top).
     // Manual order: the array order IS the print order, so no re-sort.
     const enabledColors = spotSettings.colors.filter((c) => c.enabled)
@@ -763,7 +795,8 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
 
       const isFlat = color.renderMode === 'flat'
       if (isFlat && smoothFor(color, spotSettings) && bleedPx === 0) {
-        fillFlatVector(offCtx, offW, offH, channelData, color.threshold, spotSettings.smoothFlatStrength ?? 50)
+        fillFlatVector(offCtx, offW, offH, channelData, color.threshold, spotSettings.smoothFlatStrength ?? 50,
+          proofBaseChannels?.get(color.id))
       } else if (isFlat) {
         renderFlat(offCtx, effectiveChannelData, color.threshold)
       } else {

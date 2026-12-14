@@ -164,6 +164,8 @@ export const DEFAULT_UNDERBASE: UnderbaseSettings = {
   chokeInches: 0.01,
 }
 
+export type DitherDirection = 'both' | 'lightIntoDark'
+
 export interface SpotSettings {
   numColors: number
   mergeThreshold: number
@@ -233,10 +235,17 @@ export interface SpotSettings {
   /**
    * Dithered edges: scatter ownership across a band at each ink↔ink boundary
    * (FM-style) so neighbouring inks interleave instead of meeting at a hard
-   * line. Edges against paper stay crisp. Ignored under mosaic; flat-edge
-   * vectorizing is bypassed while on. Absent in older files = off.
+   * line. Edges against paper stay crisp. Ignored under mosaic. With flat-edge
+   * vectorizing on, the outline is traced from the undithered plate and the
+   * dither stamped on as raster grains. Absent in older files = off.
    */
   ditherEdges?: boolean
+  /**
+   * 'both' (default, absent = this): each ink scatters into the other.
+   * 'lightIntoDark': only the lighter ink scatters into the darker one —
+   * sparkle spilling out of light shapes while dark edges stay clean.
+   */
+  ditherDirection?: DitherDirection
   /** Band half-width on each side of a boundary, in inches (default 0.05). */
   ditherWidthInches?: number
   /** Dither grain size in inches (default 0.008, ≈125 per inch). */

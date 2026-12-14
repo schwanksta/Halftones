@@ -1,4 +1,4 @@
-import { SpotSettings, SeparationMode } from '../../types'
+import { SpotSettings, SeparationMode, DitherDirection } from '../../types'
 import {
   DEFAULT_MOSAIC_TILE_INCHES, DEFAULT_MOSAIC_GROUT_PCT, MOSAIC_TILE_MIN_INCHES, MOSAIC_TILE_MAX_INCHES,
   MOSAIC_GROUT_MAX_PCT, tileInchesToSlider, sliderToTileInches,
@@ -17,6 +17,11 @@ interface Props {
   disabled: boolean
 }
 
+const DITHER_DIRECTIONS: { value: DitherDirection; label: string }[] = [
+  { value: 'both', label: 'Both ways' },
+  { value: 'lightIntoDark', label: 'Light into dark' },
+]
+
 const MODES: { value: SeparationMode; label: string }[] = [
   { value: 'knockout', label: 'Knockout' },
   { value: 'buildup', label: 'Build-up (overprint)' },
@@ -33,7 +38,8 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
   const dither = (settings.ditherEdges ?? false) && !mosaic
 
   const sepSummary = `${isBuildup ? 'Build-up' : 'Knockout'}${mosaic ? ' · Mosaic' : ''}`
-  const edgeSummary = `Trap ${trap}px${dither ? ' · Dither' : settings.smoothFlat && !mosaic ? ' · Vector' : ''}`
+  const vector = (settings.smoothFlat ?? false) && !mosaic
+  const edgeSummary = `Trap ${trap}px${dither ? ' · Dither' : ''}${vector ? ' · Vector' : ''}`
 
   return (
     <>
@@ -151,9 +157,17 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
         />
         {dither && (
           <>
+            <SelectRow
+              label="Direction"
+              title="Both ways: each ink scatters into the other, a two-way blend. Light into dark: only the lighter ink scatters into the darker one, so light spills out as sparkle while the dark side keeps a clean edge — a shimmer."
+              value={settings.ditherDirection ?? 'both'}
+              options={DITHER_DIRECTIONS}
+              onChange={(ditherDirection) => update({ ditherDirection })}
+              disabled={disabled}
+            />
             <SliderRow
               label="Width"
-              title="How far the dither reaches into each ink from the boundary, in inches on the print. Wider = a longer, softer blend."
+              title="How far the dither reaches into each ink from the boundary (into the darker ink only, for Light into dark), in inches on the print. Wider = a longer, softer blend."
               value={settings.ditherWidthInches ?? DEFAULT_DITHER_WIDTH_INCHES}
               min={DITHER_WIDTH_MIN_INCHES} max={DITHER_WIDTH_MAX_INCHES} step={0.005} decimals={3} suffix={'"'}
               onChange={(v) => update({ ditherWidthInches: v })}
@@ -173,15 +187,13 @@ export function SeparationPanel({ settings, update, onSortLightToDark, disabled 
           label="Vectorize flat edges"
           title={mosaic
             ? 'Not used while Mosaic is on — tile edges are already straight.'
-            : dither
-            ? 'Not used while Dither edges is on — the dithered dots would be traced one by one.'
-            : "Trace flat color plates into vector outlines so diagonal and curved edges aren't pixelated (staircased). Sets the default for all flat plates; override per-color in each color's controls (e.g. leave fine line/hatch art crisp). Halftone plates are unaffected."}
+            : "Trace flat color plates into vector outlines so diagonal and curved edges aren't pixelated (staircased). Sets the default for all flat plates; override per-color in each color's controls (e.g. leave fine line/hatch art crisp). Halftone plates are unaffected. With Dither edges on, the clean edge is traced and the dither grains are added on top."}
           checked={settings.smoothFlat ?? false}
           onChange={(smoothFlat) => update({ smoothFlat })}
-          disabled={disabled || mosaic || dither}
-          dimmed={mosaic || dither}
+          disabled={disabled || mosaic}
+          dimmed={mosaic}
         />
-        {settings.smoothFlat && !mosaic && !dither && (
+        {vector && (
           <SliderRow
             label="Rounding"
             title="How much the traced outlines are rounded. 0 = straight/angular (just de-staircased); higher rounds corners and curves more."

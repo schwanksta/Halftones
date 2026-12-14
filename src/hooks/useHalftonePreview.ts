@@ -7,12 +7,13 @@ import {
 import { renderHalftone } from '../engine/halftone'
 import { renderStipple } from '../engine/stipple'
 import { renderFlat, computeSpotLabels, buildSpotChannels, buildUnderbaseChannel, boostSaturation, resolveMergeTarget, buildOwnershipMask } from '../engine/spot-separation'
+import type { SpotLabelData } from '../engine/spot-separation'
 import { computeEdgeMask, computeAlphaBoundaryMask, applyEdgeMaskToCanvas } from '../engine/edge'
 import { buildKeyPlateCanvas } from '../engine/key-plate'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, KEY_EDIT_ID, keyEraseKnockoutCanvas } from '../engine/layer-edits'
 import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
-import { maybeDitherEdges } from '../engine/edge-dither'
+import { maybeDitherEdges, scatterOverlay } from '../engine/edge-dither'
 import { separateChannels, compositeChannels } from '../engine/cmyk'
 import { applyTransforms } from '../engine/transform'
 import { dilateMask } from '../engine/dilate'
@@ -208,14 +209,18 @@ export function useHalftonePreview(
   // (channels, underbase, key knockouts) so they all see the same tiles.
   // Dithered edges (off under mosaic) scatter ink↔ink boundaries at the same
   // stage, applying Despeckle first so it can't erase the scatter.
-  const partition = useMemo(() => {
+  const tiledPartition = useMemo(() => {
     if (!editedLabels || !transformed) return editedLabels
-    const tiled = maybeApplyMosaic(editedLabels, spotSettings, outputSettings.widthInches)
-    return maybeDitherEdges(tiled, spotSettings, outputSettings.widthInches)
+    return maybeApplyMosaic(editedLabels, spotSettings, outputSettings.widthInches)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editedLabels, transformed, spotSettings.mosaic, spotSettings.mosaicTileInches, spotSettings.mosaicGroutPct,
-      spotSettings.ditherEdges, spotSettings.ditherWidthInches, spotSettings.ditherGrainInches, spotSettings.smoothing,
       outputSettings.widthInches])
+  const partition = useMemo(() => {
+    if (!tiledPartition) return tiledPartition
+    return maybeDitherEdges(tiledPartition, spotSettings, outputSettings.widthInches)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tiledPartition, spotSettings.mosaic, spotSettings.ditherEdges, spotSettings.ditherWidthInches,
+      spotSettings.ditherGrainInches, spotSettings.ditherDirection, spotSettings.smoothing, outputSettings.widthInches])
 
   // Build per-color channels from the partition, applying joint smoothing.
   // Cheap relative to classification, so retuning smoothing doesn't re-run LAB.
@@ -224,20 +229,36 @@ export function useHalftonePreview(
   // (see spotSeparationKey comment), so renderMode toggles need their own key.
   const spotRenderModeSig = spotSettings.colors.map(c => `${c.id}:${c.renderMode}`).join('|')
 
-  const spotChannels = useMemo(() => {
-    if (!partition) return null
+  const buildChannelsFor = (ld: SpotLabelData) => {
     const reachPx = (spotSettings.buildupReachInches ?? 0) > 0 && transformed
       ? Math.max(1, Math.round(spotSettings.buildupReachInches! * (transformed.width / Math.max(0.01, outputSettings.widthInches))))
       : 0
     const halftoneIds = new Set(
       spotSettings.colors.filter(c => c.renderMode === 'halftone' && c.type !== 'background').map(c => c.id),
     )
-    return buildSpotChannels(partition, (spotSettings.smoothing ?? 0) / 100, spotSettings.separationMode ?? 'knockout', reachPx, halftoneIds, spotSettings.manualOrder ?? false)
+    return buildSpotChannels(ld, (spotSettings.smoothing ?? 0) / 100, spotSettings.separationMode ?? 'knockout', reachPx, halftoneIds, spotSettings.manualOrder ?? false)
+  }
+
+  const spotChannels = useMemo(() => {
+    if (!partition) return null
+    return buildChannelsFor(partition)
     // spotRenderModeSig stands in for spotSettings.colors' renderMode field —
     // full spotSettings.colors is not a dep (see spotSeparationKey comment).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partition, spotSettings.smoothing, spotSettings.separationMode, spotSettings.buildupReachInches,
       transformed, outputSettings.widthInches, spotRenderModeSig, spotSettings.manualOrder])
+
+  // Dithered edges + vectorized flat plates: the same channels built from the
+  // partition BEFORE dithering. Vector outlines are traced from these (smooth
+  // edges), and the dither is overlaid as raster grains (flatScatterCanvases).
+  const anyVectorFlat = !spotSettings.mosaic && spotSettings.colors.some(
+    (c) => c.enabled && c.renderMode === 'flat' && (c.smooth ?? spotSettings.smoothFlat ?? false))
+  const baseSpotChannels = useMemo(() => {
+    if (!tiledPartition || !partition || tiledPartition === partition || !anyVectorFlat) return null
+    return buildChannelsFor(tiledPartition)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tiledPartition, partition, anyVectorFlat, spotSettings.smoothing, spotSettings.separationMode,
+      spotSettings.buildupReachInches, transformed, outputSettings.widthInches, spotRenderModeSig, spotSettings.manualOrder])
 
   // Underbase plate (source resolution) — union of inked area, choked. Extracted
   // per frame and composited under the colors.
@@ -355,10 +376,10 @@ export function useHalftonePreview(
       if (!color.enabled) continue
       if (color.renderMode !== 'flat') continue
       // per-color smooth override; undefined follows the global toggle.
-      // Mosaic tiles are already axis-aligned, so tracing would only round them;
-      // dithered edges would be traced dot by dot.
-      if (spotSettings.mosaic || spotSettings.ditherEdges || !(color.smooth ?? spotSettings.smoothFlat ?? false)) continue
-      const channel = spotChannels.get(color.id)
+      // Mosaic tiles are already axis-aligned, so tracing would only round them.
+      // Dithered edges trace the undithered plate; the grains go on separately.
+      if (spotSettings.mosaic || !(color.smooth ?? spotSettings.smoothFlat ?? false)) continue
+      const channel = baseSpotChannels?.get(color.id) ?? spotChannels.get(color.id)
       if (!channel) continue
       const polys = traceBinaryMask(channel, { threshold: color.threshold ?? 0.5, strength })
       map.set(color.id, polygonsToPath2D(polys))
@@ -368,7 +389,28 @@ export function useHalftonePreview(
   // captures the trace-relevant subset so display-only changes don't re-trace.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [halftoneSettings.colorMode, spotSettings.smoothFlat, spotSettings.smoothFlatStrength, spotSettings.mosaic,
-      spotSettings.ditherEdges, spotSettings.separationMode, flatVectorSig, spotChannels])
+      spotSettings.ditherEdges, spotSettings.separationMode, flatVectorSig, spotChannels, baseSpotChannels])
+
+  // Dither grains to draw over each vector-filled flat plate (source coords):
+  // black where the dither adds ink, white where it removes it.
+  const flatScatterCanvases = useMemo(() => {
+    if (!baseSpotChannels || !spotChannels || !flatVectorPaths) return null
+    const map = new Map<string, HTMLCanvasElement>()
+    for (const color of spotSettings.colors) {
+      if (!flatVectorPaths.has(color.id)) continue
+      const base = baseSpotChannels.get(color.id)
+      const dithered = spotChannels.get(color.id)
+      if (!base || !dithered) continue
+      const overlay = scatterOverlay(base, dithered, color.threshold ?? 0.5)
+      if (!overlay) continue
+      const c = document.createElement('canvas')
+      c.width = overlay.width; c.height = overlay.height
+      c.getContext('2d')!.putImageData(overlay, 0, 0)
+      map.set(color.id, c)
+    }
+    return map.size ? map : null
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseSpotChannels, spotChannels, flatVectorPaths])
 
   // ── Alpha boundary outline canvas ─────────────────────────────────────────
   //
@@ -721,6 +763,12 @@ export function useHalftonePreview(
             bwCtx.setTransform(viewport.zoom, 0, 0, viewport.zoom, -srcX * viewport.zoom, -srcY * viewport.zoom)
             bwCtx.fillStyle = '#000000'
             bwCtx.fill(vec, 'evenodd')
+            const scatter = flatScatterCanvases?.get(color.id)
+            if (scatter) {
+              // Dithered edges: hard-edged grains over the smooth outline.
+              bwCtx.imageSmoothingEnabled = false
+              bwCtx.drawImage(scatter, 0, 0)
+            }
             bwCtx.restore()
           } else if (isFlat) {
             renderFlat(bwCtx, chRegionData, color.threshold)
@@ -849,7 +897,7 @@ export function useHalftonePreview(
     canvasRef, transformed, transformedCanvas, stippleCanvas,
     spotSettings.colors, spotSettings.vibrancy, spotSettings.trap, spotSettings.key,
     spotSettings.separationMode, spotSettings.substrate, spotSettings.underbase, spotSettings.manualOrder,
-    spotChannelCanvases, flatVectorPaths, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
+    spotChannelCanvases, flatVectorPaths, flatScatterCanvases, alphaOutlineCanvas, keyEdgeCanvas, underbaseCanvas,
     keyDotsKnockoutCanvas, keyStrokeKnockoutCanvas, keyEraseCanvas,
     maskOverlayCanvas, maskStrokeCanvas,
     editingColorId, editMasks, editMasksKeys, editsVersion,

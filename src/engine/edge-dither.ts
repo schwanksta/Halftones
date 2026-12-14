@@ -31,6 +31,13 @@ export interface DitherParams {
   bandPx: number
   /** Size of one dither grain (square cell sharing a threshold), in label-field pixels. */
   grainPx: number
+  /**
+   * One-way scatter: only a lighter ink (higher L*) scatters into a darker
+   * neighbour; the darker ink never crosses into the lighter one. Light spills
+   * outward as sparkle while the dark side keeps its edge — a shimmer rather
+   * than a two-way blend.
+   */
+  lighterOnly?: boolean
 }
 
 export const DEFAULT_DITHER_WIDTH_INCHES = 0.05
@@ -52,14 +59,14 @@ export function ditherParamsFor(spot: SpotSettings, width: number, widthInches: 
   const bandPx = (spot.ditherWidthInches ?? DEFAULT_DITHER_WIDTH_INCHES) * ppi
   if (bandPx < 1) return null
   const grainPx = Math.max(1, (spot.ditherGrainInches ?? DEFAULT_DITHER_GRAIN_INCHES) * ppi)
-  return { bandPx, grainPx }
+  return { bandPx, grainPx, lighterOnly: spot.ditherDirection === 'lightIntoDark' }
 }
 
 const SQRT2 = Math.SQRT2
 
 /** Dither the ink↔ink boundaries of the partition. Returns a new SpotLabelData marked `presmoothed`. */
 export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothing = 0): SpotLabelData {
-  const { width: w, height: h, values, painted, erased } = ld
+  const { width: w, height: h, values, painted, erased, labColorL } = ld
   const n = w * h
   const labels = ld.tiled || ld.presmoothed
     ? ld.labels
@@ -67,7 +74,11 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
 
   // Distance (chamfer, 1/√2 weights) from each owned pixel to the nearest
   // pixel of a *different* ink, measured inside its own region, plus which
-  // ink that is and its tone. Seeds are pixels with a 4-neighbour of another ink.
+  // ink that is and its tone. Seeds are pixels with a 4-neighbour of another ink
+  // (one-way: of a lighter ink only, so the distance is to the nearest lighter ink).
+  const lighterOnly = params.lighterOnly ?? false
+  const differs = (a: number, b: number) =>
+    b >= 0 && b !== a && (!lighterOnly || (labColorL[b] ?? 0) > (labColorL[a] ?? 0))
   const dist = new Float32Array(n).fill(Infinity)
   const other = new Int32Array(n).fill(-1)
   const otherVal = new Uint8ClampedArray(n)
@@ -78,10 +89,10 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
       const a = labels[i]
       if (a < 0) continue
       let j = -1
-      if (x > 0 && labels[i - 1] >= 0 && labels[i - 1] !== a) j = i - 1
-      else if (x < w - 1 && labels[i + 1] >= 0 && labels[i + 1] !== a) j = i + 1
-      else if (y > 0 && labels[i - w] >= 0 && labels[i - w] !== a) j = i - w
-      else if (y < h - 1 && labels[i + w] >= 0 && labels[i + w] !== a) j = i + w
+      if (x > 0 && differs(a, labels[i - 1])) j = i - 1
+      else if (x < w - 1 && differs(a, labels[i + 1])) j = i + 1
+      else if (y > 0 && differs(a, labels[i - w])) j = i - w
+      else if (y < h - 1 && differs(a, labels[i + w])) j = i + w
       if (j >= 0) { dist[i] = 0.5; other[i] = labels[j]; otherVal[i] = values[j] }
     }
   }
@@ -146,4 +157,45 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
 export function maybeDitherEdges(ld: SpotLabelData, spot: SpotSettings, widthInches: number): SpotLabelData {
   const params = ditherParamsFor(spot, ld.width, widthInches)
   return params ? applyEdgeDither(ld, params, (spot.smoothing ?? 0) / 100) : ld
+}
+
+/**
+ * Dithered edges on top of vectorized flat plates. The vector outline is traced
+ * from the plate built WITHOUT the dither (`base`), so its edge stays smooth;
+ * the dither is then stamped on as raster grains: every pixel where the
+ * dithered plate (`dithered`) disagrees with the base is set to the dithered
+ * value (black = ink, white = paper). Tracing the dithered plate directly
+ * would trace each grain (and the tracer's downsampling drops small ones).
+ *
+ * `target`, `base` and `dithered` are black-on-white plates of the same size;
+ * a pixel is ink when its red value is below `threshold`·255.
+ */
+export function stampScatter(target: ImageData, base: ImageData, dithered: ImageData, threshold = 0.5): void {
+  const t = threshold * 255
+  const out = target.data, b = base.data, d = dithered.data
+  for (let p = 0; p < out.length; p += 4) {
+    const ink = d[p] < t
+    if ((b[p] < t) === ink) continue
+    const v = ink ? 0 : 255
+    out[p] = v; out[p + 1] = v; out[p + 2] = v; out[p + 3] = 255
+  }
+}
+
+/**
+ * The same differences as an overlay (preview): opaque black where the dither
+ * adds ink, opaque white where it removes ink, transparent elsewhere — drawn
+ * over the vector fill. Null when the plates agree everywhere.
+ */
+export function scatterOverlay(base: ImageData, dithered: ImageData, threshold = 0.5): ImageData | null {
+  const t = threshold * 255
+  const b = base.data, d = dithered.data
+  let out: ImageData | null = null
+  for (let p = 0; p < d.length; p += 4) {
+    const ink = d[p] < t
+    if ((b[p] < t) === ink) continue
+    if (!out) out = new ImageData(base.width, base.height)
+    const v = ink ? 0 : 255
+    out.data[p] = v; out.data[p + 1] = v; out.data[p + 2] = v; out.data[p + 3] = 255
+  }
+  return out
 }

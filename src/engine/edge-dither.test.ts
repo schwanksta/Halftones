@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyEdgeDither, ditherParamsFor, maybeDitherEdges } from './edge-dither'
+import { applyEdgeDither, ditherParamsFor, maybeDitherEdges, stampScatter, scatterOverlay } from './edge-dither'
 import type { SpotLabelData } from './spot-separation'
 import { DEFAULT_SPOT_SETTINGS } from '../types'
 
@@ -86,6 +86,16 @@ describe('applyEdgeDither', () => {
     expect(uniform / total).toBeGreaterThan(0.8)
   })
 
+  it('one-way: only the lighter ink scatters, into the darker side', () => {
+    // Label 0 (left) is lighter (L 80) than label 1 (right, L 20).
+    const out = applyEdgeDither(split(W, H), { bandPx: band, grainPx: 1, lighterOnly: true })
+    // The light side keeps every pixel.
+    for (let x = 0; x < W / 2; x++) expect(coverage(out, x, 0)).toBe(1)
+    // The dark side takes light specks near the boundary, none deep inside.
+    expect(coverage(out, W / 2, 0)).toBeGreaterThan(0.35)
+    expect(coverage(out, W - 5, 0)).toBe(0)
+  })
+
   it('leaves hand-edited pixels as they are', () => {
     const src = split(W, H)
     src.painted = new Uint32Array(W * H).fill(1)
@@ -103,14 +113,47 @@ describe('ditherParamsFor / maybeDitherEdges', () => {
   })
 
   it('converts inches to label-field pixels from width', () => {
-    expect(ditherParamsFor(on, 1000, 10)).toEqual({ bandPx: 10, grainPx: 1 })
-    expect(ditherParamsFor(on, 3000, 10)).toEqual({ bandPx: 30, grainPx: 3 })
+    expect(ditherParamsFor(on, 1000, 10)).toEqual({ bandPx: 10, grainPx: 1, lighterOnly: false })
+    expect(ditherParamsFor(on, 3000, 10)).toEqual({ bandPx: 30, grainPx: 3, lighterOnly: false })
     // Grain clamps to one pixel at low resolution.
     expect(ditherParamsFor(on, 200, 10)!.grainPx).toBe(1)
+  })
+
+  it('maps Light into dark to a one-way scatter', () => {
+    expect(ditherParamsFor({ ...on, ditherDirection: 'lightIntoDark' }, 1000, 10)!.lighterOnly).toBe(true)
   })
 
   it('returns the input unchanged when off', () => {
     const ld = split(20, 20)
     expect(maybeDitherEdges(ld, DEFAULT_SPOT_SETTINGS, 1)).toBe(ld)
+  })
+})
+
+describe('stampScatter / scatterOverlay', () => {
+  const plate = (inks: number[]) => {
+    const img = { width: inks.length, height: 1, data: new Uint8ClampedArray(inks.length * 4) } as ImageData
+    inks.forEach((ink, i) => { img.data.fill(ink ? 0 : 255, i * 4, i * 4 + 3); img.data[i * 4 + 3] = 255 })
+    return img
+  }
+  const inkOf = (img: ImageData) => Array.from({ length: img.width }, (_, i) => (img.data[i * 4] < 128 ? 1 : 0))
+
+  it('stamps only where the dithered plate differs from the undithered one', () => {
+    const base = plate([1, 1, 0, 0])
+    const dithered = plate([1, 0, 1, 0])
+    // A vector fill that slightly disagrees with base at pixel 3 (anti-aliasing):
+    // untouched, since base and dither agree there.
+    const target = plate([1, 1, 0, 1])
+    stampScatter(target, base, dithered)
+    expect(inkOf(target)).toEqual([1, 0, 1, 1])
+  })
+
+  it('builds an overlay of the differences, or null when there are none', () => {
+    ;(globalThis as Record<string, unknown>).ImageData ??= class {
+      data: Uint8ClampedArray
+      constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4) }
+    }
+    expect(scatterOverlay(plate([1, 0]), plate([1, 0]))).toBeNull()
+    const o = scatterOverlay(plate([1, 1, 0]), plate([1, 0, 1]))!
+    expect(Array.from(o.data)).toEqual([0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 255])
   })
 })

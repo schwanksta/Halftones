@@ -245,7 +245,9 @@ src/
 ### Dithered Edges
 - `maybeDitherEdges(ld, spotSettings, widthInches)` runs right **after** `maybeApplyMosaic` at the same three call sites (preview `partition` memo, `renderSpotChannelCanvases`, `exportColorProof`), and is a no-op under mosaic
 - Only ink↔ink boundaries: a chamfer distance (inside each region) to the nearest *other* ink; within `bandPx` a pixel switches to that ink when `0.5·(1 − d/band)` beats its grain cell's blue-noise threshold (`blueNoiseAt(cellX, cellY)`). A switched pixel takes the neighbour's tone so flat thresholds still print it. Paper edges and hand-edited pixels are left alone
-- Despeckle is applied inside the dither step (it would erase the scatter afterwards); the result is marked `presmoothed: true`, which `buildSpotChannels`/`buildOwnershipMask` honour like `tiled`. Flat-edge vectorizing is bypassed while it's on (`smoothFor()`, `flatVectorPaths`)
+- Despeckle is applied inside the dither step (it would erase the scatter afterwards); the result is marked `presmoothed: true`, which `buildSpotChannels`/`buildOwnershipMask` honour like `tiled`
+- `ditherDirection: 'lightIntoDark'` (absent = `'both'`) makes it one-way: seeds only count a *lighter* neighbour (`labColorL`), so light ink scatters into dark and the dark side keeps its edge
+- **Dither + vectorized flat plates**: the outline is traced from channels built from the partition *before* dithering (`unditheredChannels()` in export.ts, `baseSpotChannels` in the preview), then grains are stamped where the dithered plate differs (`stampScatter` on export, `scatterOverlay` → `flatScatterCanvases` drawn over the vector fill in the preview). Never trace the dithered plate directly — `traceBinaryMask` downsamples large masks and drops small grains
 - Band/grain px come from width alone, like mosaic; grain clamps to 1 px in a low-res preview
 
 ### Blue-Noise Tile
