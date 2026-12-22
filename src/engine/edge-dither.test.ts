@@ -129,6 +129,54 @@ describe('applyEdgeDither', () => {
     for (const c of full) expect(c.corner).toBe(false)
   })
 
+  it('two-way: a grain straddling the boundary never swaps its halves', () => {
+    // Boundary at x = 42; 5 px cells, so cell 40–44 straddles it. If both sides
+    // fired on the same threshold, its left half would take the right ink and
+    // its right half the left ink, tracing a ragged line along the boundary.
+    const w = 84, h = 400, g = 5
+    const out = applyEdgeDither(split(w, h), { bandPx: 20, grainPx: g })
+    let leftOnly = 0, rightOnly = 0
+    for (let cy = 0; cy < h / g; cy++) {
+      const y = cy * g + 2
+      const l = out.labels[y * w + 41], r = out.labels[y * w + 42]
+      expect(l === 1 && r === 0).toBe(false)
+      if (l === 0 && r === 0) leftOnly++
+      if (l === 1 && r === 1) rightOnly++
+    }
+    // The straddling grains go wholly to one ink or the other, about evenly.
+    expect(leftOnly + rightOnly).toBeGreaterThan((h / g) * 0.8)
+    expect(leftOnly).toBeGreaterThan((h / g) * 0.3)
+    expect(rightOnly).toBeGreaterThan((h / g) * 0.3)
+  })
+
+  it.each([true, false])('grains print whole, never as slivers (round: %s)', (round) => {
+    const S = 240, g = 8
+    const out = applyEdgeDither(split(S, S), { bandPx: 60, grainPx: g, density: 0.5, round, lighterOnly: true })
+    // Flood-fill the light grains on the dark side, clear of the boundary and field edges.
+    const seen = new Uint8Array(S * S)
+    let grains = 0
+    for (let i = 0; i < S * S; i++) {
+      if (seen[i] || out.labels[i] !== 0 || i % S < S / 2) continue
+      const stack = [i]
+      seen[i] = 1
+      let area = 0, touches = false
+      while (stack.length) {
+        const j = stack.pop()!, x = j % S, y = (j - x) / S
+        area++
+        if (x === S / 2 || x === S - 1 || y === 0 || y === S - 1) touches = true
+        for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+          if (nx < S / 2 || nx >= S || ny < 0 || ny >= S) continue
+          const k = ny * S + nx
+          if (!seen[k] && out.labels[k] === 0) { seen[k] = 1; stack.push(k) }
+        }
+      }
+      if (touches) continue
+      grains++
+      expect(area).toBeGreaterThan(g * g * 0.75)
+    }
+    expect(grains).toBeGreaterThan(10)
+  })
+
   it('leaves hand-edited pixels as they are', () => {
     const src = split(W, H)
     src.painted = new Uint32Array(W * H).fill(1)

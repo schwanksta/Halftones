@@ -19,7 +19,8 @@
  * image origin, so preview (source resolution) and export (output
  * resolution) dither the same way. Each grain cell takes its threshold from
  * the blue-noise tile (see blue-noise.ts), so the scatter is true FM: evenly
- * spread, no clumps. A grain finer than one pixel of the
+ * spread, no clumps. A grain is switched as a whole, judged at its centre, so
+ * none print as slivers. A grain finer than one pixel of the
  * label field (low-res preview) is clamped to one pixel.
  */
 import { SpotSettings, SeparationMode } from '../types'
@@ -165,35 +166,52 @@ export function applyEdgeDither(ld: SpotLabelData, params: DitherParams, smoothi
   const peak = 0.5 * (params.density ?? 1)
   const round = (params.round ?? false) && grainPx >= ROUND_MIN_GRAIN_PX
   const r2 = (grainPx * ROUND_RADIUS) ** 2
-  // Round: the pixel switches if it lies in the disc of any neighbouring cell
-  // that fires (the disc is a little wider than its cell, so check the 3×3).
-  // Each cell keeps its own blue-noise threshold, as for square grains.
-  const inFiringDisc = (fx: number, fy: number, p: number) => {
-    const x = fx + gx0, y = fy + gy0
-    const cx = Math.floor(x / grainPx), cy = Math.floor(y / grainPx)
-    for (let dy = -1; dy <= 1; dy++) {
-      const oy = (cy + dy + 0.5) * grainPx - (y + 0.5)
-      for (let dx = -1; dx <= 1; dx++) {
-        const ox = (cx + dx + 0.5) * grainPx - (x + 0.5)
-        if (ox * ox + oy * oy <= r2 && p > blueNoiseAt(cx + dx, cy + dy)) return true
-      }
-    }
-    return false
-  }
+  const reach = round ? 1 : 0
+  // A grain at the band's inner edge may be centred inside the band while some
+  // of its pixels lie just past it, so look one grain further.
+  const maxDist = bandPx + grainPx + 1
+  // Chance of switching to the neighbouring ink: `peak` (50% × density) at the
+  // boundary, falling to 0 at the band's inner edge.
+  const ramp = (d: number) => (d < bandPx ? peak * (1 - d / bandPx) : 0)
+
   for (let y = 0; y < h; y++) {
-    const cy = Math.floor((y + gy0) / grainPx)
     for (let x = 0; x < w; x++) {
       const i = y * w + x
-      const d = dist[i]
-      if (d >= bandPx || other[i] < 0) continue
+      if (dist[i] >= maxDist || other[i] < 0) continue
       // Hand-painted / erased pixels keep exactly what the user set.
       if ((painted && painted[i] !== 0) || (erased && erased[i] !== 0)) continue
-      // Chance of switching to the neighbouring ink: `peak` (50% × density)
-      // at the boundary, falling to 0 at the band's inner edge.
-      const p = peak * (1 - d / bandPx)
-      if (round ? inFiringDisc(x, y, p) : p > blueNoiseAt(Math.floor((x + gx0) / grainPx), cy)) {
-        outLabels[i] = other[i]
-        outValues[i] = otherVal[i]
+      const a = labels[i]
+      const cx = Math.floor((x + gx0) / grainPx), cy = Math.floor((y + gy0) / grainPx)
+      // The grain cells covering this pixel: its own, or for round grains any
+      // of the 3×3 whose disc reaches it (a disc is a little wider than its cell).
+      cells: for (let gy = cy - reach; gy <= cy + reach; gy++) {
+        const my = (gy + 0.5) * grainPx - gy0
+        const oy = my - (y + 0.5)
+        for (let gx = cx - reach; gx <= cx + reach; gx++) {
+          const mx = (gx + 0.5) * grainPx - gx0
+          const ox = mx - (x + 0.5)
+          if (round && ox * ox + oy * oy > r2) continue
+          // Decide the whole grain from its centre, so it prints complete
+          // instead of being cut to a sliver where the ramp crosses its
+          // threshold partway through.
+          const c = Math.min(h - 1, Math.max(0, Math.floor(my))) * w + Math.min(w - 1, Math.max(0, Math.floor(mx)))
+          let from = i, p: number
+          if (labels[c] === a) {
+            if (other[c] < 0) continue
+            from = c
+            p = ramp(dist[c])
+          } else if (labels[c] === other[i]) p = peak   // centred across the boundary
+          else p = ramp(dist[i])                        // centred on a third ink or paper
+          // Two-way: the two sides of a boundary read the threshold from
+          // opposite ends, so a grain straddling it goes to one ink. With the
+          // same end, both halves would fire together and swap inks.
+          const t = blueNoiseAt(gx, gy)
+          if (p > (!lighterOnly && a > other[from] ? 1 - t : t)) {
+            outLabels[i] = other[from]
+            outValues[i] = otherVal[from]
+            break cells
+          }
+        }
       }
     }
   }
