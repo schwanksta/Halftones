@@ -1,5 +1,15 @@
 import { CMYKSettings } from '../types'
 
+/** Give all four channels the same LPI (the global LPI slider in CMYK mode). */
+export function setAllLpi(s: CMYKSettings, lpi: number): CMYKSettings {
+  return { c: { ...s.c, lpi }, m: { ...s.m, lpi }, y: { ...s.y, lpi }, k: { ...s.k, lpi } }
+}
+
+/** True when the channels don't all share one LPI. */
+export function hasMixedLpi(s: CMYKSettings): boolean {
+  return s.c.lpi !== s.k.lpi || s.m.lpi !== s.k.lpi || s.y.lpi !== s.k.lpi
+}
+
 /**
  * Convert RGB to CMYK.
  * Returns values in 0-255 range where 255 = full ink.

@@ -1,10 +1,13 @@
-import { HalftoneSettings, PatternType, StochasticMethod } from '../types'
+import { CMYKSettings, HalftoneSettings, PatternType, StochasticMethod } from '../types'
+import { hasMixedLpi, setAllLpi } from '../engine/cmyk'
 import { Section, Group } from './ui/Section'
 import { SliderRow, ToggleRow, SelectRow, Note } from './ui/rows'
 
 interface Props {
   settings: HalftoneSettings
   onChange: (settings: HalftoneSettings) => void
+  cmykSettings: CMYKSettings
+  onCMYKChange: (settings: CMYKSettings) => void
   disabled: boolean
 }
 
@@ -32,7 +35,7 @@ const STOCHASTIC_METHODS: { value: StochasticMethod; label: string }[] = [
 const NO_ANGLE = new Set<PatternType>(['stochastic', 'stipple', 'concentric', 'brick', 'radial', 'radial-lines'])
 
 /** The halftone itself: pattern, frequency, dot shape and tone curve. */
-export function ScreenSection({ settings, onChange, disabled }: Props) {
+export function ScreenSection({ settings, onChange, cmykSettings, onCMYKChange, disabled }: Props) {
   const update = (partial: Partial<HalftoneSettings>) => onChange({ ...settings, ...partial })
 
   const mode = settings.colorMode
@@ -45,6 +48,7 @@ export function ScreenSection({ settings, onChange, disabled }: Props) {
   // CMYK channels and spot inks each carry their own LPI and angle, which
   // override these — so only show what actually does something in this mode.
   // In spot mode the LPI still seeds newly extracted inks and the key plate.
+  // In CMYK mode a separate slider writes one LPI to all four channels.
   const showLpi = patternHasLpi && mode !== 'cmyk'
   const showAngle = patternHasLpi && patternHasAngle && mode === 'grayscale'
 
@@ -104,7 +108,23 @@ export function ScreenSection({ settings, onChange, disabled }: Props) {
       )}
 
       {patternHasLpi && mode === 'cmyk' && (
-        <Note>LPI and angle are set per channel in Plates.</Note>
+        <>
+          <SliderRow
+            label={isStipple ? 'Density (all plates)' : 'LPI (all plates)'}
+            title="Sets cyan, magenta, yellow and black together. To give one plate its own value, open it in Plates."
+            value={cmykSettings.k.lpi}
+            min={10} max={100} step={1}
+            onChange={(v) => onCMYKChange(setAllLpi(cmykSettings, v))}
+            disabled={disabled}
+          />
+          <Note>
+            {hasMixedLpi(cmykSettings)
+              ? 'Plates have different LPIs (showing black). Changing this sets all four.'
+              : patternHasAngle
+                ? 'Angle, and LPI for a single plate, are in Plates.'
+                : 'LPI for a single plate is in Plates.'}
+          </Note>
+        </>
       )}
       {patternHasLpi && patternHasAngle && mode === 'spot' && (
         <Note>Each ink has its own LPI and angle in Plates.</Note>

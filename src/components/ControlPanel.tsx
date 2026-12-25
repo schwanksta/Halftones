@@ -92,6 +92,8 @@ export function ControlPanel({
       <ScreenSection
         settings={halftoneSettings}
         onChange={onHalftoneChange}
+        cmykSettings={cmykSettings}
+        onCMYKChange={onCMYKChange}
         disabled={disabled}
       />
 

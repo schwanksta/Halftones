@@ -84,7 +84,7 @@ src/
     stipple.ts                # Poisson-disk stipple (Bridson's algorithm, variable spacing)
     dot-settings.ts           # applyDotSettings() — minDot/maxDot/dotGain/dotSize/gamma/shadow/highlight pipeline
     sampling.ts               # precomputeGrayscale(), sampleGray() — fast luminance sampling
-    cmyk.ts                   # separateChannels(), compositeChannels()
+    cmyk.ts                   # separateChannels(), compositeChannels(), setAllLpi() (global CMYK LPI)
     transform.ts              # applyTransforms() — rotation, crop, levels
     spot-separation.ts        # separateSpotChannels(), renderFlat(), boostSaturation(), extractPalette(), darkestSpotColor()
     key-plate.ts              # buildKeyPlateCanvas(), buildExportEdgeMask() — shared by preview + both export paths
@@ -204,7 +204,7 @@ src/
 ### Sidebar & Canvas UI
 - Sidebar order is the workflow: mode switch (sticky) → Image → Screen → Plates → Print. Plates is hidden in grayscale (one plate, nothing to set).
 - **Use the `ui/` primitives for new controls** (`SliderRow`, `ToggleRow`, `SelectRow`, `ColorRow`, `Segmented`, `Section`/`Group`) and the button classes in `App.css` (`btn--small`, `btn--primary`, `btn--ghost`, `btn--danger`, `btn--icon`, `.is-active`) rather than inline-styled one-offs. `SliderRow percent` is for 0–1 settings shown as %; `slider={...}` gives the range input its own scale (mosaic tile, crop).
-- **Global LPI/Angle are grayscale-only**: CMYK channels and spot inks override both (`{ ...halftoneSettings, angle, lpi }` in preview and export). `ScreenSection` hides Angle outside grayscale and labels LPI "Default LPI" in spot mode, where it only seeds new inks and the key plate.
+- **Global LPI/Angle are grayscale-only**: CMYK channels and spot inks override both (`{ ...halftoneSettings, angle, lpi }` in preview and export). `ScreenSection` hides Angle outside grayscale, shows "LPI (all plates)" in CMYK mode (writes `cmykSettings` for all four channels via `setAllLpi()`, not `halftoneSettings.lpi`), and labels LPI "Default LPI" in spot mode, where it only seeds new inks and the key plate.
 - **Plate list = print order**: `UnderbaseRow` (first) → background + ink rows (draggable) → `KeyRow` (last), matching `derivePlates()` in `print-plan.ts`. Underbase/Key rows are always present and dimmed when off; only background/ink rows carry `data-row-idx`, which the drag-reorder in `SpotPlates` resolves drop targets from.
 - **View-only settings live on the canvas** (`CanvasViewBar`): CMYK channel view, grayscale ink/paper, spot substrate + vibrancy. They still save with the project exactly as before.
 - **Layer-edit brush controls live on the canvas** (`CanvasEditBar`), which replaces the view bar while editing. Rows keep only the Edit toggle, stale warning and Clear edits.
