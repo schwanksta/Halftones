@@ -1,33 +1,31 @@
 // src/engine/webgl/patterns/dot.ts
 import { FRAG_PRELUDE } from '../shared.glsl'
 
+// Round dot on a square grid.
+// Past ~50-78% the marks overlap into neighbouring cells, so the three
+// neighbours nearest this pixel are drawn too (union = max coverage).
 export const DOT_FRAG = FRAG_PRELUDE + `
-void main() {
-  vec2 dstP = vUv * uSize;
-  // Rotate destination coord into grid space
-  vec2 gridP = rotate2(dstP - uSize * 0.5, -uAngle);
-
-  // Nearest cell center (in grid space)
-  vec2 cellCenter = (floor(gridP / uCellSize) + 0.5) * uCellSize;
-
-  // Sample brightness at the cell center (rotate back into image space)
-  vec2 srcP = rotate2(cellCenter, uAngle) + uSize * 0.5;
-  float brightness = sampleLum(srcP);
-
-  float rawDarkness = 1.0 - brightness;
-  float darkness = applyDotSettings(rawDarkness);
-  if (darkness < 0.01) {
-    fragColor = vec4(uBgColor, 1.0);
-    return;
-  }
-
-  // Matches CPU path: radius = maxRadius * sqrt(darkness)
-  float maxRadius = uCellSize * 0.5;
-  float radius = maxRadius * sqrt(darkness);
-
-  float d = length(gridP - cellCenter);
+float markCoverage(vec2 p, float c) {
+  float r = shapeSize(c) * uCellSize;
   // 1px anti-alias band — keeps edges crisp without visible aliasing in preview
-  float coverage = 1.0 - smoothstep(radius - 0.5, radius + 0.5, d);
+  return 1.0 - smoothstep(r - 0.5, r + 0.5, length(p));
+}
+
+void main() {
+  vec2 gridP = rotate2(vUv * uSize - uSize * 0.5, -uAngle);
+  vec2 cell = (floor(gridP / uCellSize) + 0.5) * uCellSize;
+  vec2 dir = towards(gridP - cell);
+
+  float coverage = 0.0;
+  for (int j = 0; j < 2; j++) {
+    for (int i = 0; i < 2; i++) {
+      vec2 center = cell + vec2(float(i), float(j)) * dir * uCellSize;
+      float c = cellCoverage(center);
+      if (c < 0.01) continue;
+      if (i + j == 0 && c >= SOLID) coverage = 1.0;
+      coverage = max(coverage, markCoverage(gridP - center, c));
+    }
+  }
   fragColor = vec4(mix(uBgColor, uFgColor, coverage), 1.0);
 }
 `

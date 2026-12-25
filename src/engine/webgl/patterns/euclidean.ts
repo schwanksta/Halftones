@@ -1,45 +1,26 @@
 // src/engine/webgl/patterns/euclidean.ts
 import { FRAG_PRELUDE } from '../shared.glsl'
 
-// Two-regime "euclidean" (round-dot/square) halftone:
-//   darkness ≤ 0.5: ink dot grows from 0 to full cell
-//                   radius = maxR * sqrt(2*darkness)
-//   darkness > 0.5: cell is inked, white counter-dot shrinks to 0
-//                   radius = maxR * sqrt(2*(1-darkness))
-// Matches CPU drawEuclidean in src/engine/patterns.ts.
+// Classic euclidean dot: round dots that grow into a checkerboard at 50%, then
+// round paper holes that shrink at the cell corners. The spot function is
+// euclideanField() in dot-shape.ts; shapeSize() gives its threshold. Marks never
+// leave their cell, so no neighbour sampling is needed.
 export const EUCLIDEAN_FRAG = FRAG_PRELUDE + `
 void main() {
-  vec2 dstP = vUv * uSize;
-  vec2 gridP = rotate2(dstP - uSize * 0.5, -uAngle);
-  vec2 cellCenter = (floor(gridP / uCellSize) + 0.5) * uCellSize;
-  vec2 srcP = rotate2(cellCenter, uAngle) + uSize * 0.5;
-  float brightness = sampleLum(srcP);
+  vec2 gridP = rotate2(vUv * uSize - uSize * 0.5, -uAngle);
+  vec2 cell = (floor(gridP / uCellSize) + 0.5) * uCellSize;
+  float c = cellCoverage(cell);
 
-  float darkness = applyDotSettings(1.0 - brightness);
-  // Short-circuit covers the -1.0 sentinel AND tiny-dot suppression
-  // (below 0.01 a regime-1 dot has radius ≈ 0, where smoothstep would
-  // otherwise paint half-coverage noise).
-  if (darkness < 0.01) {
-    fragColor = vec4(uBgColor, 1.0);
-    return;
+  float coverage = 0.0;
+  if (c >= SOLID) {
+    coverage = 1.0;
+  } else if (c >= 0.01) {
+    vec2 a = 6.283185307179586 * (gridP - cell) / uCellSize;
+    float field = (cos(a.x) + cos(a.y)) * 0.5;
+    // Field change across one pixel → 1px anti-alias band.
+    float slope = length(sin(a)) * 3.141592653589793 / uCellSize;
+    coverage = clamp((field - shapeSize(c)) / max(slope, 0.001) + 0.5, 0.0, 1.0);
   }
-
-  float d = distance(gridP, cellCenter);
-  float maxR = uCellSize * 0.5;
-
-  if (darkness <= 0.5) {
-    // Regime 1: growing ink dot
-    float r = maxR * sqrt(2.0 * darkness);
-    float cov = 1.0 - smoothstep(r - 0.5, r + 0.5, d);
-    fragColor = vec4(mix(uBgColor, uFgColor, cov), 1.0);
-  } else {
-    // Regime 2: no explicit cell-fill needed. Every fragment here is
-    // already inside a cell (cellCenter was derived from floor(gridP/cell)),
-    // so the mix below paints uFgColor everywhere the hole doesn't reach —
-    // that's equivalent to the CPU's fillRect(cell) + bgColor punch-out.
-    float r = maxR * sqrt(2.0 * (1.0 - darkness));
-    float hole = 1.0 - smoothstep(r - 0.5, r + 0.5, d);  // 1 inside hole
-    fragColor = vec4(mix(uFgColor, uBgColor, hole), 1.0);
-  }
+  fragColor = vec4(mix(uBgColor, uFgColor, coverage), 1.0);
 }
 `

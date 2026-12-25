@@ -4,6 +4,7 @@ import { getOrCompileProgram, getUniform } from './program'
 import { getFullscreenQuadVAO } from './quad'
 import { uploadRGBATexture } from './texture'
 import { VERT_SRC } from './shared.glsl'
+import { ShapePattern, sizeLut } from '../dot-shape'
 import { DOT_FRAG } from './patterns/dot'
 import { ELLIPSE_FRAG } from './patterns/ellipse'
 import { DIAMOND_FRAG } from './patterns/diamond'
@@ -93,6 +94,10 @@ export function renderHalftoneGL(
     gl.uniform1f(getUniform(gl, prog, 'uHalftoneGamma'), settings.halftoneGamma ?? 1)
     gl.uniform1f(getUniform(gl, prog, 'uShadowBoost'), settings.shadowBoost ?? 0)
     gl.uniform1f(getUniform(gl, prog, 'uHighlightBoost'), settings.highlightBoost ?? 0)
+    // Crosshatch derives its thicknesses directly and doesn't read the table.
+    if (pattern !== 'crosshatch') {
+      gl.uniform1fv(getUniform(gl, prog, 'uSizeLut'), sizeLut(pattern as ShapePattern))
+    }
     gl.uniform3fv(getUniform(gl, prog, 'uFgColor'), hexToRgb01(fg))
     gl.uniform3fv(getUniform(gl, prog, 'uBgColor'), hexToRgb01(bg))
 

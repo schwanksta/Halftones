@@ -2,6 +2,7 @@ import { HalftoneSettings } from '../types'
 import { blueNoiseTile, BLUE_NOISE_N } from './blue-noise'
 import { sampleCellBrightness } from './sampling'
 import { applyDotSettings } from './dot-settings'
+import { crosshatchThickness, shapeSize, SOLID } from './dot-shape'
 
 export function drawDot(
   ctx: CanvasRenderingContext2D,
@@ -67,42 +68,6 @@ export function drawDiamond(
 }
 
 /**
- * Euclidean dot: transitions circle → square → circle (inverted) as darkness increases.
- * At 50% the dot just touches its neighbors; above 50% it inverts to a white dot on black square.
- * bgColor is used to punch out the inner highlight above 50%.
- */
-export function drawEuclidean(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  cellSize: number,
-  darkness: number,
-  bgColor: string
-) {
-  const half = cellSize * 0.5
-  if (darkness <= 0.5) {
-    // Growing circle: at darkness=0.5, radius reaches half cellSize (touching neighbors)
-    const radius = half * Math.sqrt(darkness * 2)
-    if (radius < 0.3) return
-    ctx.beginPath()
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-    ctx.fill()
-  } else {
-    // Filled square with shrinking white circle punched out
-    ctx.fillRect(cx - half, cy - half, cellSize, cellSize)
-    const innerRadius = half * Math.sqrt((1 - darkness) * 2)
-    if (innerRadius >= 0.3) {
-      const prevFill = ctx.fillStyle
-      ctx.fillStyle = bgColor
-      ctx.beginPath()
-      ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.fillStyle = prevFill
-    }
-  }
-}
-
-/**
  * Crosshatch: two overlapping line screens at perpendicular angles.
  * First screen at `angle`, second at `angle + 90°`.
  */
@@ -115,14 +80,13 @@ export function drawCrosshatch(
   angle: number
 ) {
   if (darkness < 0.01) return
-  // First line
-  const thickness1 = cellSize * Math.min(1, darkness * 2)
-  drawLine(ctx, cx, cy, cellSize, thickness1, angle)
-  // Second line perpendicular — only appears when dark enough
-  if (darkness > 0.5) {
-    const thickness2 = cellSize * (darkness - 0.5) * 2
-    drawLine(ctx, cx, cy, cellSize, thickness2, angle + Math.PI / 2)
+  if (darkness >= SOLID) {
+    drawLine(ctx, cx, cy, cellSize, cellSize * shapeSize('line', 1), angle)
+    return
   }
+  const [first, second] = crosshatchThickness(darkness)
+  drawLine(ctx, cx, cy, cellSize, cellSize * first, angle)
+  if (second > 0) drawLine(ctx, cx, cy, cellSize, cellSize * second, angle + Math.PI / 2)
 }
 
 /**
@@ -171,6 +135,8 @@ export function drawBrick(
  * Radial halftone: polar grid of dots emanating from the image center.
  * Ring spacing = cellSize. Each ring is divided into segments sized to keep
  * cells roughly square (circumference / cellSize segments per ring).
+ * `ringScale` stretches the ring spacing and tightens the dots along each ring
+ * to match (same cell area) — it keeps CMYK plates from stacking.
  */
 export function renderRadial(
   source: ImageData,
@@ -181,7 +147,10 @@ export function renderRadial(
   settings?: HalftoneSettings,
   fgColor: string = '#000000',
   bgColor: string = '#ffffff',
+  ringScale = 1,
 ) {
+  const ringSpacing = cellSize * ringScale
+  const pitch = cellSize / ringScale
   const { width, height } = source
   const maxRadius = Math.max(
     Math.sqrt(cx * cx + cy * cy),
@@ -209,10 +178,10 @@ export function renderRadial(
   }
 
   // Remaining rings
-  for (let ring = 1; ring * cellSize <= maxRadius; ring++) {
-    const radius = ring * cellSize
+  for (let ring = 1; ring * ringSpacing <= maxRadius; ring++) {
+    const radius = ring * ringSpacing
     const circumference = TWO_PI * radius
-    const numSegments = Math.max(6, Math.round(circumference / cellSize))
+    const numSegments = Math.max(6, Math.round(circumference / pitch))
     const angleStep = TWO_PI / numSegments
 
     for (let seg = 0; seg < numSegments; seg++) {
@@ -240,6 +209,7 @@ export function renderRadial(
 /**
  * Radial line halftone: concentric rings with variable stroke width per segment.
  * Round line caps let adjacent segments blend smoothly into continuous arcs.
+ * `ringScale`: see renderRadial.
  */
 export function renderRadialLines(
   source: ImageData,
@@ -250,7 +220,10 @@ export function renderRadialLines(
   settings?: HalftoneSettings,
   fgColor: string = '#000000',
   bgColor: string = '#ffffff',
+  ringScale = 1,
 ) {
+  const ringSpacing = cellSize * ringScale
+  const pitch = cellSize / ringScale
   const { width, height } = source
   const maxRadius = Math.max(
     Math.sqrt(cx * cx + cy * cy),
@@ -264,10 +237,10 @@ export function renderRadialLines(
   targetCtx.strokeStyle = fgColor
   targetCtx.lineCap = 'round'
 
-  for (let ring = 1; ring * cellSize <= maxRadius; ring++) {
-    const radius = ring * cellSize
+  for (let ring = 1; ring * ringSpacing <= maxRadius; ring++) {
+    const radius = ring * ringSpacing
     const circumference = 2 * Math.PI * radius
-    const numSegments = Math.max(6, Math.round(circumference / cellSize))
+    const numSegments = Math.max(6, Math.round(circumference / pitch))
     const angleStep = (2 * Math.PI) / numSegments
 
     for (let seg = 0; seg < numSegments; seg++) {
@@ -283,7 +256,7 @@ export function renderRadialLines(
       const darkness = settings ? applyDotSettings(rawDarkness, settings) : rawDarkness
       if (darkness === null || darkness < 0.01) continue
 
-      const strokeWidth = cellSize * darkness
+      const strokeWidth = ringSpacing * darkness
       if (strokeWidth < 0.2) continue
 
       targetCtx.lineWidth = strokeWidth
@@ -305,6 +278,8 @@ export function renderBlueNoiseStochastic(
   source: ImageData,
   targetCtx: CanvasRenderingContext2D,
   invert = false,
+  /** Shift into the tile (px) — each CMYK plate uses its own. */
+  [offX, offY]: readonly [number, number] = [0, 0],
 ) {
   const { width, height, data } = source
   const tile = blueNoiseTile()
@@ -312,18 +287,21 @@ export function renderBlueNoiseStochastic(
   const output = targetCtx.createImageData(width, height)
   const out = output.data
   for (let y = 0; y < height; y++) {
-    const row = (y % N) * N
+    const row = ((y + offY) % N) * N
     for (let x = 0; x < width; x++) {
       const p = (y * width + x) * 4
       const gray = data[p + 3] < 128 ? 255 : 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]
       const ink = 1 - gray / 255
-      const on = ink > tile[row + (x % N)]
+      const on = ink > tile[row + ((x + offX) % N)]
       const v = (on !== invert) ? 0 : 255
       out[p] = v; out[p + 1] = v; out[p + 2] = v; out[p + 3] = 255
     }
   }
   targetCtx.putImageData(output, 0, 0)
 }
+
+/** Peak-to-peak threshold jitter (of 255) that decorrelates error-diffused plates. */
+const DIFFUSION_JITTER = 160
 
 /**
  * Stochastic (FM) halftone via Floyd-Steinberg error diffusion.
@@ -333,7 +311,12 @@ export function renderStochastic(
   source: ImageData,
   targetCtx: CanvasRenderingContext2D,
   _dotSize: number,
-  invert = false
+  invert = false,
+  /**
+   * Jitter the threshold with the blue-noise tile at this offset. Without it,
+   * plates with equal tone diffuse to the very same dots (CMYK stacking).
+   */
+  jitterOffset?: readonly [number, number],
 ) {
   const { width, height, data } = source
 
@@ -344,6 +327,10 @@ export function renderStochastic(
     gray[i] = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]
   }
 
+  const tile = jitterOffset ? blueNoiseTile() : null
+  const [offX, offY] = jitterOffset ?? [0, 0]
+  const N = BLUE_NOISE_N
+
   // Floyd-Steinberg error diffusion
   const output = targetCtx.createImageData(width, height)
   const out = output.data
@@ -352,7 +339,10 @@ export function renderStochastic(
     for (let x = 0; x < width; x++) {
       const idx = y * width + x
       const oldVal = gray[idx]
-      const newVal = oldVal < 128 ? 0 : 255
+      const threshold = tile
+        ? 128 + (tile[((y + offY) % N) * N + ((x + offX) % N)] - 0.5) * DIFFUSION_JITTER
+        : 128
+      const newVal = oldVal < threshold ? 0 : 255
       const error = oldVal - newVal
 
       // In invert mode, dark source pixels become white dots on black

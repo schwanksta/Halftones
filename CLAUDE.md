@@ -82,9 +82,10 @@ src/
     patterns.ts               # grid-based patterns: dot, line, ellipse, diamond, hex, euclidean,
                               #   crosshatch, concentric, brick, radial, radial-lines, stochastic
     stipple.ts                # Poisson-disk stipple (Bridson's algorithm, variable spacing)
+    dot-shape.ts              # shapeSize() — mark size that inks a requested fraction of its cell (all renderers)
     dot-settings.ts           # applyDotSettings() — minDot/maxDot/dotGain/dotSize/gamma/shadow/highlight pipeline
     sampling.ts               # precomputeGrayscale(), sampleGray() — fast luminance sampling
-    cmyk.ts                   # separateChannels(), compositeChannels(), setAllLpi() (global CMYK LPI)
+    cmyk.ts                   # separateChannels(), compositeChannels(), setAllLpi() (global CMYK LPI), cmykPlate() (per-plate render options)
     transform.ts              # applyTransforms() — rotation, crop, levels
     spot-separation.ts        # separateSpotChannels(), renderFlat(), boostSaturation(), extractPalette(), darkestSpotColor()
     key-plate.ts              # buildKeyPlateCanvas(), buildExportEdgeMask() — shared by preview + both export paths
@@ -157,6 +158,17 @@ src/
 - **Sub-sampling**: stride 2–3 for large cellSizes in `sampleGray()`
 - **Memoization**: `useMemo` for `transformed`, `transformedCanvas`, `stippleCanvas`, `spotChannels`, `spotChannelCanvases`
 
+### Dot Coverage (tone accuracy)
+- **`engine/dot-shape.ts` is the only place mark sizes come from.** `shapeSize(pattern, c)` returns the size (radius, half-diagonal, thickness, or euclidean threshold) that inks fraction `c` of the cell, including overlap with neighbours, so tone in = ink out and ≥99.5% is solid. Used by `halftone.ts` (CPU), `renderVectorLayer` (vector PDF) and the shaders, which get the same table as the `uSizeLut` uniform. Don't go back to `cellSize/2 · sqrt(d)`: touching circles top out at 78.5%
+- Marks grow past their cell, so the dot/ellipse/diamond/hex shaders draw the nearest 4 marks, not just the pixel's own cell
+- `dot-shape.test.ts` measures every pattern's coverage by brute force and runs `SHAPE_GLSL` (transliterated to JS) against the CPU functions — keep that GLSL to plain scalar math
+- Concentric, brick, radial (dots) and stipple are decorative and NOT coverage-accurate
+- Default Max Dot is 100% so solids are solid; older projects keep their saved 95%
+
+### CMYK Plates
+- Always render a channel with `...cmykPlate(settings, cmykSettings, ch)` (preview + 3 export paths). It sets angle/LPI and `plate`, which keeps plates from printing dot-on-dot in patterns where the angle can't: hex prints at 2/3 of the set angle (60° lattice, `plateAngle()`), stochastic reads the noise tile at a per-plate offset (error diffusion gets a jittered threshold), radial patterns use a per-plate ring spacing
+- `separateChannels()` composites transparency over white, matching the preview
+
 ### Stipple (Poisson disk)
 - Full-image pre-render cached at max 1200px — dots are stable across pan/zoom
 - Bridson's algorithm with darkness-weighted minimum distance
@@ -187,7 +199,7 @@ src/
 - **On crop/rotation change**: proportional scaling via `prevTransformRef`. Computes the ratio of visible pixels before vs after the change (`visiblePx(prev)` / `visiblePx(newT)`) and scales current output dims by that ratio. This is DPI-independent and correct regardless of how dims were set (fit-to-paper, manual, or native-DPI from a scanner).
 - **`prevTransformRef`** in App.tsx tracks the crop+rotation that the current output dims reflect. Updated in the useEffect's skip branch on image/project load, and after each proportional recalc.
 - **`skipDimensionRecalcRef`**: set by `handleImageLoad`, `applySettings`, and `handleLoadProject` to suppress the crop/rotation useEffect once. The skip branch also syncs `prevTransformRef` to the newly applied transforms.
-- PDF layout: image + margin + 0.5" crop mark waste strip on all sides
+- PDF layout: image + margin + 0.5" crop mark waste strip on all sides. Orientation must come from the page size, not the image size (jsPDF swaps the sides when they disagree)
 - Crop marks in waste strip only — cutting along them preserves full margin
 - Alignment marks (circle + crosshair) live in the waste strip midpoints — removed on trim. Only rendered when `outputSettings.alignmentMarks` is true and `cropMarkPts >= 6`.
 - PNG export includes DPI metadata via pHYs chunk
@@ -217,7 +229,7 @@ src/
 | Pattern | Type | Angle? | Notes |
 |---------|------|--------|-------|
 | dot | grid/batched | yes | standard AM halftone |
-| euclidean | grid/unbatched | yes | <50% growing circle, >50% white punch-out |
+| euclidean | grid/batched | yes | round dot → checkerboard at 50% → round paper holes at the cell corners |
 | ellipse | grid/batched | yes | |
 | diamond | grid/batched | yes | |
 | hex | grid/batched | yes | sqrt(3)/2 row spacing, odd-row offset |

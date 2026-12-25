@@ -15,6 +15,30 @@ void main() {
 }
 `
 
+/** Mark sizes for a requested ink coverage — the GPU side of engine/dot-shape.ts
+ *  (dot-shape.test.ts runs this source against it; keep it to plain scalar
+ *  float math). uSizeLut is sizeLut(pattern), uploaded by render.ts. */
+export const SHAPE_GLSL = `
+uniform float uSizeLut[129];
+const float SOLID = 0.995;
+const float OVERSIZE = 1.08;
+
+float shapeSize(float c) {
+  if (c >= SOLID) return uSizeLut[128] * OVERSIZE;
+  float s = sqrt(max(c, 0.0)) * 128.0;
+  int i = int(min(floor(s), 127.0));
+  return mix(uSizeLut[i], uSizeLut[i + 1], s - float(i));
+}
+
+float crosshatchT1(float c) {
+  return c <= 0.5 ? c : 0.5 + (c - 0.5) * 0.5;
+}
+
+float crosshatchT2(float c) {
+  return c <= 0.5 ? 0.0 : 1.0 - (1.0 - c) / (1.0 - crosshatchT1(c));
+}
+`
+
 /** Shared fragment prelude: common uniforms + helpers. Concatenate before each
  *  pattern's shape function + its own main(). */
 export const FRAG_PRELUDE = `#version 300 es
@@ -77,4 +101,15 @@ float sampleLum(vec2 pxCoord) {
   if (rgba.a < 0.5) return 1.0;  // transparent → paper (no ink)
   return dot(rgba.rgb, vec3(0.299, 0.587, 0.114));
 }
-`
+
+/** Ink coverage (0..1) wanted by the cell centered at \`center\` (grid space).
+ *  Suppressed cells come back as 0. */
+float cellCoverage(vec2 center) {
+  return max(0.0, applyDotSettings(1.0 - sampleLum(rotate2(center, uAngle) + uSize * 0.5)));
+}
+
+/** Direction (-1 or 1 per axis) from a cell center to the neighbours nearest p. */
+vec2 towards(vec2 p) {
+  return vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+}
+` + SHAPE_GLSL

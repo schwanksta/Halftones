@@ -120,6 +120,8 @@ export function ScreenSection({ settings, onChange, cmykSettings, onCMYKChange, 
           <Note>
             {hasMixedLpi(cmykSettings)
               ? 'Plates have different LPIs (showing black). Changing this sets all four.'
+              : settings.pattern === 'hex'
+                ? 'Angle, and LPI for a single plate, are in Plates. Hex repeats every 60°, so plates print at two-thirds of the angle shown.'
               : patternHasAngle
                 ? 'Angle, and LPI for a single plate, are in Plates.'
                 : 'LPI for a single plate is in Plates.'}

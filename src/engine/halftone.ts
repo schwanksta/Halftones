@@ -1,7 +1,9 @@
-import { HalftoneSettings, PatternType } from '../types'
+import { CMYKChannel, HalftoneSettings, PatternType } from '../types'
 import { precomputeGrayscale, sampleGray } from './sampling'
 import { applyDotSettings } from './dot-settings'
-import { drawLine, drawEuclidean, renderStochastic, renderBlueNoiseStochastic, drawCrosshatch, drawConcentric, drawBrick, renderRadial, renderRadialLines } from './patterns'
+import { ELLIPSE_RATIO, euclideanPolygon, shapeSize } from './dot-shape'
+import { PLATE_NOISE_OFFSET, PLATE_RING_SCALE } from './cmyk'
+import { drawLine, renderStochastic, renderBlueNoiseStochastic, drawCrosshatch, drawConcentric, drawBrick, renderRadial, renderRadialLines } from './patterns'
 import { renderStipple } from './stipple'
 import { shouldUseGL, renderHalftoneGL } from './webgl/render'
 
@@ -15,13 +17,18 @@ export interface RenderOptions {
   /** Set true for full-resolution exports — routes GL to a dedicated one-shot
    *  context so preview state isn't disrupted. */
   isExport?: boolean
+  /**
+   * The CMYK plate this is (see cmykPlate()). Patterns with no usable screen
+   * angle use it to keep the plates from landing dot-on-dot.
+   */
+  plate?: CMYKChannel
 }
 
 export function renderHalftone(
   ctx: CanvasRenderingContext2D,
   options: RenderOptions
 ) {
-  const { source, settings, renderDpi, radialCenter } = options
+  const { source, settings, renderDpi, radialCenter, plate } = options
   const { width, height } = source
   const { lpi, angle, pattern, invert } = settings
 
@@ -38,8 +45,8 @@ export function renderHalftone(
     const { outputDpi } = options
     const dither = (src: ImageData, target: CanvasRenderingContext2D) =>
       settings.stochasticMethod === 'diffusion'
-        ? renderStochastic(src, target, 1, invert)
-        : renderBlueNoiseStochastic(src, target, invert)
+        ? renderStochastic(src, target, 1, invert, plate && PLATE_NOISE_OFFSET[plate])
+        : renderBlueNoiseStochastic(src, target, invert, plate && PLATE_NOISE_OFFSET[plate])
     if (outputDpi && Math.abs(outputDpi - renderDpi) > 1) {
       // Scale source to output pixel density, dither there, scale back up.
       // This makes the grain size reflect the actual DPI setting.
@@ -82,8 +89,9 @@ export function renderHalftone(
     if (cellSize < 1) return   // sub-pixel cell → millions of arcs → hang
     const cx = radialCenter?.x ?? width / 2
     const cy = radialCenter?.y ?? height / 2
-    if (pattern === 'radial') renderRadial(source, ctx, cellSize, cx, cy, settings, fgColor, bgColor)
-    else renderRadialLines(source, ctx, cellSize, cx, cy, settings, fgColor, bgColor)
+    const ringScale = plate ? PLATE_RING_SCALE[plate] : 1
+    if (pattern === 'radial') renderRadial(source, ctx, cellSize, cx, cy, settings, fgColor, bgColor, ringScale)
+    else renderRadialLines(source, ctx, cellSize, cx, cy, settings, fgColor, bgColor, ringScale)
     return
   }
 
@@ -123,18 +131,19 @@ export function renderHalftone(
   const offsetY = height / 2
 
   // Check if this pattern can be batched into a single Path2D
-  const batchable = pattern === 'dot' || pattern === 'hex' || pattern === 'diamond' || pattern === 'ellipse'
+  const batchable = pattern === 'dot' || pattern === 'hex' || pattern === 'diamond' || pattern === 'ellipse' || pattern === 'euclidean'
 
   if (batchable) {
-    renderBatched(ctx, gray, width, height, pattern, settings, cellSize, angleRad, cos, sin, rowSpacing, isHex, gridRows, gridCols, offsetX, offsetY, fgColor, bgColor)
+    renderBatched(ctx, gray, width, height, pattern, settings, cellSize, angleRad, cos, sin, rowSpacing, isHex, gridRows, gridCols, offsetX, offsetY, fgColor)
   } else {
-    renderUnbatched(ctx, gray, width, height, pattern, settings, cellSize, angleRad, cos, sin, rowSpacing, isHex, gridRows, gridCols, offsetX, offsetY, fgColor, bgColor)
+    renderUnbatched(ctx, gray, width, height, pattern, settings, cellSize, angleRad, cos, sin, rowSpacing, isHex, gridRows, gridCols, offsetX, offsetY, fgColor)
   }
 }
 
 /**
  * Batch all shapes into a single Path2D → one fill() call.
- * Massive speedup for dot/hex/diamond/ellipse patterns.
+ * Massive speedup for dot/hex/diamond/ellipse/euclidean patterns.
+ * Every mark winds the same way, so overlapping marks merge (nonzero fill).
  */
 function renderBatched(
   ctx: CanvasRenderingContext2D,
@@ -154,10 +163,8 @@ function renderBatched(
   offsetX: number,
   offsetY: number,
   fgColor: string,
-  _bgColor: string,
 ) {
   const path = new Path2D()
-  const maxRadius = cellSize * 0.5
   const TWO_PI = Math.PI * 2
 
   for (let row = -Math.floor(gridRows / 2); row < Math.ceil(gridRows / 2); row++) {
@@ -179,26 +186,39 @@ function renderBatched(
       switch (pattern) {
         case 'dot':
         case 'hex': {
-          const radius = maxRadius * Math.sqrt(darkness)
+          const radius = cellSize * shapeSize(pattern, darkness)
           if (radius < 0.3) continue
           path.moveTo(ix + radius, iy)
           path.arc(ix, iy, radius, 0, TWO_PI)
           break
         }
         case 'ellipse': {
-          const rx = maxRadius * Math.sqrt(darkness)
-          const ry = rx * 0.6
-          if (rx < 0.3 && ry < 0.3) continue
+          const rx = cellSize * shapeSize(pattern, darkness)
+          const ry = rx * ELLIPSE_RATIO
+          if (rx < 0.3) continue
+          path.moveTo(ix + rx * cos, iy + rx * sin)
           path.ellipse(ix, iy, rx, ry, angleRad, 0, TWO_PI)
           break
         }
         case 'diamond': {
-          const halfSize = maxRadius * Math.sqrt(darkness)
-          if (halfSize < 0.3) continue
-          path.moveTo(ix, iy - halfSize)
-          path.lineTo(ix + halfSize, iy)
-          path.lineTo(ix, iy + halfSize)
-          path.lineTo(ix - halfSize, iy)
+          const h = cellSize * shapeSize(pattern, darkness)
+          if (h < 0.3) continue
+          path.moveTo(ix + h * cos, iy + h * sin)
+          path.lineTo(ix - h * sin, iy + h * cos)
+          path.lineTo(ix - h * cos, iy - h * sin)
+          path.lineTo(ix + h * sin, iy - h * cos)
+          path.closePath()
+          break
+        }
+        case 'euclidean': {
+          const poly = euclideanPolygon(darkness)
+          for (let i = 0; i < poly.length; i += 2) {
+            const px = poly[i] * cellSize, py = poly[i + 1] * cellSize
+            const x = ix + px * cos - py * sin
+            const y = iy + px * sin + py * cos
+            if (i === 0) path.moveTo(x, y)
+            else path.lineTo(x, y)
+          }
           path.closePath()
           break
         }
@@ -212,7 +232,7 @@ function renderBatched(
 
 /**
  * Per-cell rendering for patterns that need individual draw calls
- * (line, crosshatch, concentric, brick, euclidean).
+ * (line, crosshatch, concentric, brick).
  */
 function renderUnbatched(
   ctx: CanvasRenderingContext2D,
@@ -232,7 +252,6 @@ function renderUnbatched(
   offsetX: number,
   offsetY: number,
   fgColor: string,
-  bgColor: string,
 ) {
   ctx.fillStyle = fgColor
   ctx.strokeStyle = fgColor
@@ -255,14 +274,8 @@ function renderUnbatched(
 
       switch (pattern) {
         case 'line': {
-          const thickness = cellSize * darkness
+          const thickness = cellSize * shapeSize('line', darkness)
           drawLine(ctx, ix, iy, cellSize, thickness, angleRad)
-          break
-        }
-        case 'euclidean': {
-          drawEuclidean(ctx, ix, iy, cellSize, darkness, bgColor)
-          // Restore fill to fgColor after euclidean may have used bgColor
-          ctx.fillStyle = fgColor
           break
         }
         case 'crosshatch': {

@@ -1,10 +1,9 @@
 // src/engine/webgl/patterns/crosshatch.ts
 import { FRAG_PRELUDE } from '../shared.glsl'
 
-// Two capsule stripe families per cell at perpendicular angles. Thickness
-// formulas match CPU drawCrosshatch exactly (see src/engine/patterns.ts):
-//   line1: thickness = cellSize * min(1, darkness * 2)          (always drawn)
-//   line2: thickness = cellSize * (darkness - 0.5) * 2          (only if darkness > 0.5)
+// Two capsule stripe families per cell at perpendicular angles. Thicknesses come
+// from crosshatchT1/T2 (= crosshatchThickness() in dot-shape.ts): one family up
+// to 50%, then the second fills in.
 // Each capsule has length 1.5*cellSize with rounded caps — same SDF as the
 // line pattern. For each stripe family we sample the nearest cell AND the
 // horizontal-neighbour cell in that family's grid space so the 0.25*cellSize
@@ -62,13 +61,12 @@ void main() {
     return;
   }
 
-  // Non-symmetric thickness formulas — line2 stays dormant below 50% darkness.
-  float t1 = uCellSize * min(1.0, darkness * 2.0);
-  float t2 = darkness > 0.5 ? uCellSize * (darkness - 0.5) * 2.0 : 0.0;
+  float t1 = uCellSize * crosshatchT1(darkness);
+  float t2 = uCellSize * crosshatchT2(darkness);
 
   float c1 = stripeFamily(dstP, uAngle,                          t1);
   float c2 = stripeFamily(dstP, uAngle + 1.5707963267948966,     t2);  // + π/2
-  float coverage = max(c1, c2);
+  float coverage = darkness >= SOLID ? 1.0 : max(c1, c2);
   fragColor = vec4(mix(uBgColor, uFgColor, coverage), 1.0);
 }
 `

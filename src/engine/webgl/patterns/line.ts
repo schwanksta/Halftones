@@ -43,7 +43,7 @@ void main() {
   float d0 = sampleDarknessAt(c0);
   float d1 = sampleDarknessAt(c1);
 
-  float cov = max(
+  float cov = d0 >= SOLID ? 1.0 : max(
     capsuleCoverage(gridP, c0, d0, halfLen),
     capsuleCoverage(gridP, c1, d1, halfLen)
   );

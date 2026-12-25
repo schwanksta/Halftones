@@ -15,7 +15,7 @@ import { traceBinaryMask, polygonsToPath2D } from '../engine/vectorize'
 import { maybeApplyMosaic } from '../engine/mosaic'
 import { blendInk, inkOpacity } from '../engine/ink-blend'
 import { maybeDitherEdges, previewScatterOverlays, ditherPreviewBase } from '../engine/edge-dither'
-import { separateChannels, compositeChannels } from '../engine/cmyk'
+import { cmykPlate, separateChannels, compositeChannels } from '../engine/cmyk'
 import { applyTransforms } from '../engine/transform'
 import { dilateMask } from '../engine/dilate'
 import { buildMaskOverlay, buildMaskStroke, extractOverlayRegion } from '../engine/mask'
@@ -629,7 +629,7 @@ export function useHalftonePreview(
         const chCtx = chCanvas.getContext('2d')!
         renderHalftone(chCtx, {
           source: channels[ch],
-          settings: { ...halftoneSettings, angle: cmykSettings[ch].angle, lpi: cmykSettings[ch].lpi },
+          ...cmykPlate(halftoneSettings, cmykSettings, ch),
           renderDpi, radialCenter, outputDpi: outputSettings.dpi,
         })
         rendered[ch] = chCtx.getImageData(0, 0, canvasW, canvasH)

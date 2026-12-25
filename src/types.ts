@@ -150,7 +150,7 @@ export const DEFAULT_KEY_PLATE: KeyPlateSettings = {
   lpi: 55,
   angle: 45,
   minDot: 0.1,
-  maxDot: 0.95,
+  maxDot: 1,
 }
 
 export type SeparationMode = 'knockout' | 'buildup'
@@ -463,7 +463,7 @@ export const DEFAULT_HALFTONE_SETTINGS: HalftoneSettings = {
   radialOriginX: 0.5,
   radialOriginY: 0.5,
   minDot: 0.05,
-  maxDot: 0.95,
+  maxDot: 1,
   dotGain: 0,
   dotSize: 1,
   halftoneGamma: 1,

@@ -1,4 +1,39 @@
-import { CMYKSettings } from '../types'
+import { CMYKChannel, CMYKSettings, HalftoneSettings } from '../types'
+
+/**
+ * Each plate reads the FM noise tile from its own offset. With a shared offset,
+ * equal tones put every plate's dots in exactly the same places, and the color
+ * shifts with the slightest misregistration.
+ */
+export const PLATE_NOISE_OFFSET: Record<CMYKChannel, readonly [number, number]> = {
+  c: [0, 0], m: [37, 71], y: [83, 29], k: [59, 101],
+}
+
+/**
+ * Radial patterns have no angle to vary, so each plate gets its own ring
+ * spacing (same dot area) instead: the plates drift in and out of phase every
+ * few rings rather than stacking across the whole print.
+ */
+export const PLATE_RING_SCALE: Record<CMYKChannel, number> = { c: 1.15, m: 0.87, y: 0.76, k: 1 }
+
+/**
+ * The angle a plate actually prints at. The hex lattice repeats every 60°, not
+ * 90°, so the usual 15°/75° pair would be the same screen; scaling by 60/90
+ * keeps the plates evenly spread.
+ */
+export function plateAngle(pattern: HalftoneSettings['pattern'], angle: number): number {
+  return pattern === 'hex' ? (angle * 2) / 3 : angle
+}
+
+/** renderHalftone() options for one CMYK plate — used by the preview and every export. */
+export function cmykPlate(
+  halftone: HalftoneSettings, cmyk: CMYKSettings, ch: CMYKChannel,
+): { settings: HalftoneSettings; plate: CMYKChannel } {
+  return {
+    settings: { ...halftone, angle: plateAngle(halftone.pattern, cmyk[ch].angle), lpi: cmyk[ch].lpi },
+    plate: ch,
+  }
+}
 
 /** Give all four channels the same LPI (the global LPI slider in CMYK mode). */
 export function setAllLpi(s: CMYKSettings, lpi: number): CMYKSettings {
@@ -38,6 +73,7 @@ export function rgbToCmyk(r: number, g: number, b: number): [number, number, num
 /**
  * Separate an RGB ImageData into 4 grayscale ImageData arrays (C, M, Y, K).
  * In each output, white (255) = no ink, black (0) = full ink.
+ * Transparency is composited over white paper, as the preview shows it.
  */
 export function separateChannels(source: ImageData): {
   c: ImageData
@@ -55,7 +91,9 @@ export function separateChannels(source: ImageData): {
 
   for (let i = 0; i < len; i++) {
     const idx = i * 4
-    const [c, m, y, k] = rgbToCmyk(data[idx], data[idx + 1], data[idx + 2])
+    const a = data[idx + 3] / 255
+    const paper = 255 * (1 - a)
+    const [c, m, y, k] = rgbToCmyk(data[idx] * a + paper, data[idx + 1] * a + paper, data[idx + 2] * a + paper)
 
     // Store as grayscale: 255 - ink = brightness (so halftone engine sees dark where there's ink)
     const cBright = 255 - c

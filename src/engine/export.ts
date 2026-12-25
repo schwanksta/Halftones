@@ -1,7 +1,7 @@
 import { HalftoneSettings, CMYKSettings, OutputSettings, ImageTransformSettings, SpotSettings, SpotColor, MaskSettings, MaskImage, resolveMargins } from '../types'
 import { computeAlphaBoundaryMask, applyEdgeMaskToCanvas } from './edge'
 import { renderHalftone } from './halftone'
-import { separateChannels } from './cmyk'
+import { cmykPlate, plateAngle, separateChannels } from './cmyk'
 import { computeSpotLabels, buildSpotChannels, buildUnderbaseChannel, renderFlat, boostSaturation, resolveMergeTarget, resolveMergeChains, buildOwnershipMask } from './spot-separation'
 import { setPngDpi } from './png-metadata'
 import { applyTransforms } from './transform'
@@ -10,6 +10,7 @@ import { buildMaskOverlay, buildMaskStroke, applyCutOverlayToCanvas } from './ma
 import { platform } from '../platform'
 import { precomputeGrayscale, sampleGray } from './sampling'
 import { applyDotSettings } from './dot-settings'
+import { ELLIPSE_RATIO, euclideanPolygon, shapeSize } from './dot-shape'
 import { buildKeyPlateCanvas, buildExportEdgeMask } from './key-plate'
 import { traceBinaryMask, polygonsToPath2D } from './vectorize'
 import { EditMasks, EditMaskKeys, applyLabelEdits, activeEditMasks, scaleEditMasks, keyEraseKnockoutCanvas } from './layer-edits'
@@ -487,7 +488,7 @@ async function renderChannelCanvases(options: ExportOptions): Promise<Map<string
 
     renderHalftone(ctx, {
       source: channels[ch],
-      settings: { ...halftoneSettings, angle: cmykSettings[ch].angle, lpi: cmykSettings[ch].lpi },
+      ...cmykPlate(halftoneSettings, cmykSettings, ch),
       renderDpi: outputSettings.dpi,
       radialCenter,
       isExport: true,
@@ -538,7 +539,7 @@ async function renderFullRes(options: ExportOptions): Promise<HTMLCanvasElement>
 
       renderHalftone(offCtx, {
         source: channels[ch],
-        settings: { ...halftoneSettings, angle: cmykSettings[ch].angle, lpi: cmykSettings[ch].lpi },
+        ...cmykPlate(halftoneSettings, cmykSettings, ch),
         renderDpi: outputSettings.dpi,
         radialCenter,
         isExport: true,
@@ -645,7 +646,7 @@ export async function renderProofCanvas(options: ExportOptions): Promise<HTMLCan
 
       renderHalftone(offCtx, {
         source: channels[ch],
-        settings: { ...bwSettings(halftoneSettings), angle: cmykSettings[ch].angle, lpi: cmykSettings[ch].lpi },
+        ...cmykPlate(bwSettings(halftoneSettings), cmykSettings, ch),
         renderDpi: dpi,
         radialCenter,
         outputDpi: dpi,
@@ -1176,6 +1177,12 @@ const VECTOR_PATTERNS = new Set(['dot', 'hex', 'ellipse', 'diamond', 'line', 'eu
 
 type JsPDF = InstanceType<typeof import('jspdf').jsPDF>
 
+/** Fill a closed polygon given as offsets (points) from (x, y). */
+function fillPolygon(pdf: JsPDF, x: number, y: number, pts: [number, number][]) {
+  const steps = pts.slice(1).map(([px, py], i) => [px - pts[i][0], py - pts[i][1]])
+  pdf.lines(steps, x + pts[0][0], y + pts[0][1], [1, 1], 'F', true)
+}
+
 /**
  * Render a grayscale halftone layer directly as vector PDF paths.
  * Uses the same grid iteration as the canvas renderer; emits jsPDF
@@ -1238,54 +1245,46 @@ function renderVectorLayer(
       const pdfX = imgOffX + ix * pxToPtX
       const pdfY = imgOffY + iy * pxToPtY
 
+      // Offsets from the cell center, in cells along the grid axes → PDF points.
+      const at = (u: number, v: number): [number, number] => [
+        (u * cos - v * sin) * cellSizePx * pxToPtX,
+        (u * sin + v * cos) * cellSizePx * pxToPtY,
+      ]
+
       if (pattern === 'dot' || pattern === 'hex') {
-        const r = (cellSizePx * 0.5) * Math.sqrt(darkness)
-        const rPt = r * pxToPtX
+        const rPt = cellSizePx * shapeSize(pattern, darkness) * pxToPtX
         if (rPt < 0.05) continue
         pdf.circle(pdfX, pdfY, rPt, 'F')
 
       } else if (pattern === 'euclidean') {
-        if (darkness <= 0.5) {
-          const r = (cellSizePx * 0.5) * Math.sqrt(darkness * 2)
-          const rPt = r * pxToPtX
-          if (rPt < 0.05) continue
-          pdf.circle(pdfX, pdfY, rPt, 'F')
-        } else {
-          // Dark cell with white punch-out circle
-          const half = (cellSizePx * 0.5) * pxToPtX
-          pdf.rect(pdfX - half, pdfY - half, half * 2, half * 2, 'F')
-          const r = (cellSizePx * 0.5) * Math.sqrt((1 - darkness) * 2)
-          const rPt = r * pxToPtX
-          if (rPt >= 0.05) {
-            pdf.setFillColor(255, 255, 255)
-            pdf.circle(pdfX, pdfY, rPt, 'F')
-            pdf.setFillColor(0, 0, 0)
-          }
-        }
+        const poly = euclideanPolygon(darkness)
+        const pts: [number, number][] = []
+        for (let i = 0; i < poly.length; i += 2) pts.push(at(poly[i], poly[i + 1]))
+        fillPolygon(pdf, pdfX, pdfY, pts)
 
       } else if (pattern === 'ellipse') {
-        const maxR = cellSizePx * 0.48
-        const ry   = maxR * Math.sqrt(darkness)
-        const rx   = ry * 1.5
-        if (rx * pxToPtX < 0.05) continue
-        pdf.ellipse(pdfX, pdfY, rx * pxToPtX, ry * pxToPtY, 'F')
+        const rx = shapeSize('ellipse', darkness)
+        if (rx * cellSizePx * pxToPtX < 0.05) continue
+        const ry = rx * ELLIPSE_RATIO
+        const pts: [number, number][] = []
+        for (let i = 0; i < 32; i++) {
+          const a = (i / 32) * 2 * Math.PI
+          pts.push(at(rx * Math.cos(a), ry * Math.sin(a)))
+        }
+        fillPolygon(pdf, pdfX, pdfY, pts)
 
       } else if (pattern === 'diamond') {
-        const h   = (cellSizePx * 0.5) * Math.sqrt(darkness)
-        const hPt = h * pxToPtX
-        if (hPt < 0.05) continue
-        // Diamond: four vertices relative to (pdfX - hPt, pdfY)
-        pdf.lines([[hPt, -hPt], [hPt, hPt], [-hPt, hPt]], pdfX - hPt, pdfY, [1, 1], 'F', true)
+        const h = shapeSize('diamond', darkness)
+        if (h * cellSizePx * pxToPtX < 0.05) continue
+        fillPolygon(pdf, pdfX, pdfY, [at(h, 0), at(0, h), at(-h, 0), at(0, -h)])
 
       } else if (pattern === 'line') {
-        const thickness = cellSizePx * darkness
+        const thickness = cellSizePx * shapeSize('line', darkness)
         if (thickness < 0.1) continue
-        const halfLen = (cellSizePx * 0.75) / 2
-        const lx = Math.cos(angleRad) * halfLen
-        const ly = Math.sin(angleRad) * halfLen
+        // ±0.75 cell like drawLine(): neighbouring segments overlap into a line.
+        const [lx, ly] = at(0.75, 0)
         pdf.setLineWidth(thickness * pxToPtX)
-        pdf.line(pdfX - lx * pxToPtX, pdfY - ly * pxToPtY,
-                 pdfX + lx * pxToPtX, pdfY + ly * pxToPtY)
+        pdf.line(pdfX - lx, pdfY - ly, pdfX + lx, pdfY + ly)
       }
     }
   }
@@ -1392,7 +1391,9 @@ export async function exportPDF(options: ExportOptions): Promise<void> {
   const pieceY1 = cropMarkPts + mTpt + imageHPts + mBpt
 
   const pdf = new jsPDF({
-    orientation: widthInches > heightInches ? 'landscape' : 'portrait',
+    // From the page, not the image: jsPDF swaps the page's sides when they
+    // disagree, which unequal margins can cause.
+    orientation: pageW > pageH ? 'landscape' : 'portrait',
     unit: 'pt',
     format: [pageW, pageH],
   })
@@ -1478,7 +1479,7 @@ export async function exportPDF(options: ExportOptions): Promise<void> {
       pdf.setTextColor(0)
       const chSettings = cmykSettings[ch as keyof typeof cmykSettings]
       pdf.text(
-        `${channelNames[ch]} — ${chSettings.angle}° @ ${chSettings.lpi} LPI`,
+        `${channelNames[ch]} — ${Math.round(plateAngle(halftoneSettings.pattern, chSettings.angle))}° @ ${chSettings.lpi} LPI`,
         imgOffX,
         pieceY0 - 6,
       )
