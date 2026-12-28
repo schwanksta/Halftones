@@ -51,4 +51,11 @@ describe('plate rows', () => {
   it.each(Object.keys(rows))('%s: LPI and Angle are hidden under Stochastic', (name) => {
     expect(screenText(renderToStaticMarkup(rows[name](true)))).toEqual([])
   })
+
+  it('key: Min Dot and Max Dot show only for a pattern that uses them', () => {
+    const dotLimits = (stochastic: boolean) =>
+      renderToStaticMarkup(rows.key(stochastic)).match(/>(Min|Max) Dot</g) ?? []
+    expect(dotLimits(false)).toEqual(['>Min Dot<', '>Max Dot<'])
+    expect(dotLimits(true)).toEqual([])
+  })
 })

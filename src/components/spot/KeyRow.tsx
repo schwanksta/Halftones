@@ -11,7 +11,7 @@ interface Props {
   keySettings: KeyPlateSettings | undefined
   /** Merges into the current key settings (creating them from defaults if absent). */
   onChange: (partial: Partial<KeyPlateSettings>) => void
-  /** Stochastic pattern: it has no LPI or angle, so those controls are hidden. */
+  /** Stochastic pattern: it ignores LPI, angle and dot limits, so those controls are hidden. */
   stochastic: boolean
   colors: SpotColor[]
   mergeOptions: MergeOption[]
@@ -157,20 +157,20 @@ function KeyBody({
             onChange={(v) => onChange({ angle: v })}
             disabled={disabled || dotsOff} dimmed={dotsOff}
           />
+          <SliderRow
+            label="Min Dot" value={keySettings.minDot}
+            min={0} max={0.5} step={0.01} percent
+            onChange={(v) => onChange({ minDot: v })}
+            disabled={disabled || dotsOff} dimmed={dotsOff}
+          />
+          <SliderRow
+            label="Max Dot" value={keySettings.maxDot}
+            min={0.5} max={1} step={0.01} percent
+            onChange={(v) => onChange({ maxDot: v })}
+            disabled={disabled || dotsOff} dimmed={dotsOff}
+          />
         </>
       )}
-      <SliderRow
-        label="Min Dot" value={keySettings.minDot}
-        min={0} max={0.5} step={0.01} percent
-        onChange={(v) => onChange({ minDot: v })}
-        disabled={disabled || dotsOff} dimmed={dotsOff}
-      />
-      <SliderRow
-        label="Max Dot" value={keySettings.maxDot}
-        min={0.5} max={1} step={0.01} percent
-        onChange={(v) => onChange({ maxDot: v })}
-        disabled={disabled || dotsOff} dimmed={dotsOff}
-      />
 
       {/* Edge stroke */}
       <ToggleRow
