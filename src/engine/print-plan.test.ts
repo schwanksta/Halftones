@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { planScreens, fitsNUp, Plate } from './print-plan'
-import { DEFAULT_OUTPUT_SETTINGS, ShopProfile } from '../types'
+import { planScreens, derivePlates, fitsNUp, Plate } from './print-plan'
+import {
+  ColorMode, HalftoneSettings, DEFAULT_OUTPUT_SETTINGS, DEFAULT_HALFTONE_SETTINGS, DEFAULT_CMYK_SETTINGS,
+  DEFAULT_SPOT_SETTINGS, DEFAULT_MASK_SETTINGS, DEFAULT_KEY_PLATE, ShopProfile,
+} from '../types'
 
 const profile: ShopProfile = {
   frames: [{ widthIn: 23, heightIn: 31, meshes: [110, 156, 230] }],
@@ -36,5 +39,37 @@ describe('fitsNUp', () => {
     // usable 14×18: four 6×6 → 2×2 grid = 13.5×13.5 fits; 1×4 row = 28.5 does not
     expect(fitsNUp(f, 6, 6, 3, 4)).toBe(true)
     expect(fitsNUp(f, 8, 8, 3, 4)).toBe(false)
+  })
+})
+
+describe('stochastic plates', () => {
+  // Key plate only in spot mode, so every mode yields nothing but screened plates.
+  const spot = { ...DEFAULT_SPOT_SETTINGS, key: { ...DEFAULT_KEY_PLATE, enabled: true } }
+  const platesFor = (colorMode: ColorMode, partial: Partial<HalftoneSettings>) =>
+    derivePlates(colorMode, { ...DEFAULT_HALFTONE_SETTINGS, ...partial }, spot, DEFAULT_CMYK_SETTINGS, DEFAULT_MASK_SETTINGS)
+  const modes: ColorMode[] = ['grayscale', 'cmyk', 'spot']
+
+  it.each(modes)('carry no LPI in %s mode', (mode) => {
+    const lpis = (pattern: 'dot' | 'stochastic') => platesFor(mode, { pattern }).map((p) => p.lpi)
+    expect(lpis('dot').every((lpi) => lpi === 55)).toBe(true)
+    expect(lpis('stochastic').length).toBeGreaterThan(0)
+    expect(lpis('stochastic').every((lpi) => lpi === undefined)).toBe(true)
+  })
+
+  it('get the finest mesh the frame stocks, whatever the hidden LPI is', () => {
+    const mesh = (lpi: number) =>
+      planScreens(platesFor('grayscale', { pattern: 'stochastic', lpi }), output, profile, 1).screens[0].mesh
+    expect([25, 55, 100].map(mesh)).toEqual([230, 230, 230])
+  })
+
+  it('do not rule out a frame because of the hidden LPI', () => {
+    // 100 LPI would need 350 mesh, which this shop does not stock.
+    const plan = planScreens(platesFor('grayscale', { pattern: 'stochastic', lpi: 100 }), output, profile, 1)
+    expect(plan.screens[0].frame).toBe(profile.frames[0])
+  })
+
+  it('get no Min Dot warning, since the pattern ignores Min Dot', () => {
+    const plan = planScreens(platesFor('grayscale', { pattern: 'stochastic', minDot: 0.01 }), output, profile, 1)
+    expect(plan.screens[0].warnings).toEqual([])
   })
 })

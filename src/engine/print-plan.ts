@@ -12,12 +12,13 @@ import {
 } from '../types'
 import { resolveMergeTarget, resolveMergeChains } from './spot-separation'
 
-export type PlateKind = 'halftone' | 'flat' | 'underbase' | 'stroke'
+/** 'stochastic' = an FM-screened plate: one dot per output pixel, so no LPI or Min Dot. */
+export type PlateKind = 'halftone' | 'stochastic' | 'flat' | 'underbase' | 'stroke'
 
 export interface Plate {
   name: string
   kind: PlateKind
-  /** Lines-per-inch for halftone plates (undefined for flat/underbase/stroke). */
+  /** Lines-per-inch for halftone plates (undefined for every other kind). */
   lpi?: number
   /** Minimum dot fraction (0–1) for halftone plates, used for the mesh hold-check. */
   minDot?: number
@@ -65,6 +66,7 @@ export function suggestMesh(plate: Plate, meshes: number[]): number {
   if (sorted.length === 0) return 0
   if (plate.kind === 'underbase') return sorted[0]          // lowest = heaviest deposit
   if (plate.kind === 'flat' || plate.kind === 'stroke') return nearest(230, sorted)  // solid coverage
+  if (plate.kind === 'stochastic') return sorted[sorted.length - 1]  // tiny dots: finest available
   // halftone: aim for ~4.5× LPI, but never coarser than 3.5×
   const lpi = plate.lpi ?? 55
   let m = nearest(lpi * MESH_TARGET_FACTOR, sorted)
@@ -89,9 +91,14 @@ export function derivePlates(
   mask: MaskSettings,
 ): Plate[] {
   const plates: Plate[] = []
+  // The pattern is global, so Stochastic applies to every screened plate.
+  const screened = (name: string, lpi: number, minDot: number): Plate =>
+    halftone.pattern === 'stochastic'
+      ? { name, kind: 'stochastic' }
+      : { name, kind: 'halftone', lpi, minDot }
 
   if (colorMode === 'grayscale') {
-    plates.push({ name: 'Image', kind: 'halftone', lpi: halftone.lpi, minDot: halftone.minDot })
+    plates.push(screened('Image', halftone.lpi, halftone.minDot))
     return plates
   }
 
@@ -99,7 +106,7 @@ export function derivePlates(
     const names: Record<'c' | 'm' | 'y' | 'k', string> = { c: 'Cyan', m: 'Magenta', y: 'Yellow', k: 'Black' }
     ;(['c', 'm', 'y', 'k'] as const).forEach((ch) => {
       if (cmyk[ch].enabled) {
-        plates.push({ name: names[ch], kind: 'halftone', lpi: cmyk[ch].lpi, minDot: halftone.minDot })
+        plates.push(screened(names[ch], cmyk[ch].lpi, halftone.minDot))
       }
     })
     return plates
@@ -114,12 +121,12 @@ export function derivePlates(
     const flat = c.renderMode === 'flat'
     plates.push(flat
       ? { name: c.name, kind: 'flat' }
-      : { name: c.name, kind: 'halftone', lpi: c.lpi, minDot: halftone.minDot })
+      : screened(c.name, c.lpi, halftone.minDot))
   }
   if (spot.key?.enabled) {
     // A key merged into another color is NOT its own screen.
     const merged = resolveMergeTarget(spot.colors, spot.key)
-    if (!merged) plates.push({ name: 'Key', kind: 'halftone', lpi: spot.key.lpi, minDot: spot.key.minDot })
+    if (!merged) plates.push(screened('Key', spot.key.lpi, spot.key.minDot))
   }
   if (mask?.enabled && mask?.strokeEnabled) plates.push({ name: 'Mask stroke', kind: 'stroke' })
 
