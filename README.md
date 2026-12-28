@@ -17,11 +17,7 @@ Built with Claude for my own purposes, but perhaps it's useful to you as well.
 
 **[Download Halftones for macOS (Apple Silicon)](https://github.com/schwanksta/Halftones/releases/latest)**
 
-The app isn't signed or notarized by Apple, so macOS will block it the first time. Right-click the app and choose **Open**, or go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS says the app is "damaged" instead, your browser has flagged the download. Clear the flag in Terminal, then open the app as usual:
-
-```bash
-xattr -cr /Applications/Halftones.app
-```
+The app is signed and notarized by Apple, so it opens like any other download.
 
 Halftones also runs in a browser (see [Development](#development)). The browser version has the same image tools and exports, but it can't save `.halftones` project files. It keeps your settings in the browser instead.
 
@@ -39,7 +35,7 @@ Then use **Export** in the top bar to write the plates as a PDF or PNGs, or a co
 ## Modes
 
 - **Grayscale**: one halftone plate. Preview it with any ink and paper colors.
-- **CMYK**: four-color process separation, with its own angle and LPI for each plate. View the composite or any single channel.
+- **CMYK**: four-color process separation, with one LPI for all four plates or a separate LPI and angle for each. View the composite or any single channel.
 - **Spot color**: separate the image into a palette of spot inks, each printed flat or halftoned, with an optional underbase and key plate.
 
 ## Halftone patterns
@@ -60,13 +56,14 @@ Shape the dots with **Min Dot**, **Max Dot**, **Dot Gain** compensation and dot 
 - **Despeckle** removes stray specks, and at higher values smooths jagged boundaries between colors.
 - **Mosaic** breaks the separation into square tiles, each taking the color that covers most of it. Set the tile size (0.01–0.5") and an optional **grout** gap of bare paper between tiles.
 - **Trap** spreads each ink slightly into its neighbours to hide paper gaps from misregistration. Set it for all inks, or override it per ink.
-- **Dither edges** scatters neighbouring inks into each other where they meet, with a fine FM dither instead of a hard line, so they blend and misregistration shows as a few shifted dots rather than a gap. Set how far the blend reaches and the size of the dots. Edges against paper stay crisp.
+- **Dither edges** scatters neighbouring inks into each other where they meet, with a fine FM dither instead of a hard line, so they blend and misregistration shows as a few shifted dots rather than a gap. Set how far the blend reaches, how dense it is, and the size and shape of the dots, or scatter only the lighter ink into the darker one. Edges against paper stay crisp.
 - **Vectorize flat edges** traces flat plates into smooth outlines, so curves and diagonals aren't stair-stepped. **Rounding** controls how much corners are softened. You can turn it off for individual inks, such as fine line work you want kept crisp.
 
 ### Plates
 The plate list is in print order: underbase first, then the inks, then the key plate last. Drag inks to reorder them.
 
 - Each ink prints **flat** or **halftoned**, with its own LPI and angle.
+- **Opacity**: set how opaque an ink is, to judge transparent inks printed over each other. It affects the preview and color proof only, not the plates.
 - **Underbase**: a base plate under the whole design, such as white or silver, choked inward so it stays hidden.
 - **Key plate**: a halftone of the full image printed over the colors for tonal depth. It can add an edge stroke and a silhouette outline, be kept off chosen inks so flat colors print clean, or be merged onto your darkest ink's screen.
 - **Background layer**: for cutout images with a transparent background, adds an ink plate covering the transparent area, with optional bleed toward the trim.

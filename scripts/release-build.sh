@@ -8,7 +8,8 @@
 #       security add-generic-password -s halftones-notary -a <apple-id> -w
 #
 # Tauri signs with APPLE_SIGNING_IDENTITY, then notarizes and staples the app
-# when APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID are set.
+# when APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID are set. It only signs the .dmg,
+# so that gets notarized and stapled here.
 set -euo pipefail
 
 SERVICE=halftones-notary
@@ -33,3 +34,9 @@ APPLE_TEAM_ID=$TEAM_ID
 export APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
 
 npm run tauri:build
+
+VERSION=$(node -p "require('./package.json').version")
+DMG=$(ls src-tauri/target/release/bundle/dmg/Halftones_"$VERSION"_*.dmg)
+xcrun notarytool submit "$DMG" --wait \
+  --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID"
+xcrun stapler staple "$DMG"
