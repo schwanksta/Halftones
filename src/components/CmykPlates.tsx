@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { CMYKSettings, CMYKChannel, ChannelSettings } from '../types'
-import { SliderRow } from './ui/rows'
+import { SliderRow, Note } from './ui/rows'
 import { PlateRowShell } from './spot/PlateRowShell'
 
 interface Props {
   settings: CMYKSettings
   onChange: (settings: CMYKSettings) => void
+  /** Stochastic pattern: it has no LPI or angle, so those controls are hidden. */
+  stochastic: boolean
   disabled: boolean
 }
 
@@ -17,7 +19,7 @@ const CHANNELS: { key: CMYKChannel; label: string; color: string }[] = [
 ]
 
 /** The four process plates: enable, screen angle and LPI for each. */
-export function CmykPlates({ settings, onChange, disabled }: Props) {
+export function CmykPlates({ settings, onChange, stochastic, disabled }: Props) {
   return (
     <>
       {CHANNELS.map(({ key, label, color }) => (
@@ -27,6 +29,7 @@ export function CmykPlates({ settings, onChange, disabled }: Props) {
           color={color}
           channel={settings[key]}
           onChange={(partial) => onChange({ ...settings, [key]: { ...settings[key], ...partial } })}
+          stochastic={stochastic}
           disabled={disabled}
         />
       ))}
@@ -34,11 +37,12 @@ export function CmykPlates({ settings, onChange, disabled }: Props) {
   )
 }
 
-function ChannelRow({ label, color, channel, onChange, disabled }: {
+function ChannelRow({ label, color, channel, onChange, stochastic, disabled }: {
   label: string
   color: string
   channel: ChannelSettings
   onChange: (partial: Partial<ChannelSettings>) => void
+  stochastic: boolean
   disabled: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -47,7 +51,7 @@ function ChannelRow({ label, color, channel, onChange, disabled }: {
     <PlateRowShell
       swatch={color}
       name={label}
-      badge={`${channel.angle}° · ${channel.lpi} LPI`}
+      badge={stochastic ? 'Stochastic' : `${channel.angle}° · ${channel.lpi} LPI`}
       enabled={channel.enabled}
       onEnabledChange={(enabled) => onChange({ enabled })}
       enableTitle="Print this channel"
@@ -55,18 +59,24 @@ function ChannelRow({ label, color, channel, onChange, disabled }: {
       expanded={expanded}
       onToggleExpanded={() => setExpanded((v) => !v)}
     >
-      <SliderRow
-        label="Angle" value={channel.angle}
-        min={0} max={180} step={1} suffix="°"
-        onChange={(v) => onChange({ angle: v })}
-        disabled={off}
-      />
-      <SliderRow
-        label="LPI" value={channel.lpi}
-        min={10} max={100} step={1}
-        onChange={(v) => onChange({ lpi: v })}
-        disabled={off}
-      />
+      {stochastic ? (
+        <Note>The Stochastic pattern has no LPI or angle to set.</Note>
+      ) : (
+        <>
+          <SliderRow
+            label="Angle" value={channel.angle}
+            min={0} max={180} step={1} suffix="°"
+            onChange={(v) => onChange({ angle: v })}
+            disabled={off}
+          />
+          <SliderRow
+            label="LPI" value={channel.lpi}
+            min={10} max={100} step={1}
+            onChange={(v) => onChange({ lpi: v })}
+            disabled={off}
+          />
+        </>
+      )}
     </PlateRowShell>
   )
 }

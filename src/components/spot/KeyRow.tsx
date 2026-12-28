@@ -11,6 +11,8 @@ interface Props {
   keySettings: KeyPlateSettings | undefined
   /** Merges into the current key settings (creating them from defaults if absent). */
   onChange: (partial: Partial<KeyPlateSettings>) => void
+  /** Stochastic pattern: it has no LPI or angle, so those controls are hidden. */
+  stochastic: boolean
   colors: SpotColor[]
   mergeOptions: MergeOption[]
   hasTransparency: boolean
@@ -28,7 +30,7 @@ interface Props {
  * the plate list (dimmed while off) because it prints last.
  */
 export function KeyRow({
-  keySettings, onChange, colors, mergeOptions, hasTransparency, disabled,
+  keySettings, onChange, stochastic, colors, mergeOptions, hasTransparency, disabled,
   isEditing, onToggleEdit, hasEdits, onClearEdits, editsStale,
 }: Props) {
   const [expanded, setExpanded] = useState(false)
@@ -59,6 +61,7 @@ export function KeyRow({
         <KeyBody
           keySettings={keySettings}
           onChange={onChange}
+          stochastic={stochastic}
           colors={colors}
           mergeOptions={mergeOptions}
           mergeSel={mergeSel}
@@ -77,7 +80,7 @@ export function KeyRow({
 }
 
 function KeyBody({
-  keySettings, onChange, colors, mergeOptions, mergeSel, mergeResolved, hasTransparency, disabled,
+  keySettings, onChange, stochastic, colors, mergeOptions, mergeSel, mergeResolved, hasTransparency, disabled,
   isEditing, onToggleEdit, hasEdits, onClearEdits, editsStale,
 }: Omit<Props, 'keySettings'> & {
   keySettings: KeyPlateSettings
@@ -140,18 +143,22 @@ function KeyBody({
         onChange={(dotsEnabled) => onChange({ dotsEnabled })}
         disabled={disabled}
       />
-      <SliderRow
-        label="LPI" value={keySettings.lpi}
-        min={1} max={100} step={1}
-        onChange={(v) => onChange({ lpi: v })}
-        disabled={disabled || dotsOff} dimmed={dotsOff}
-      />
-      <SliderRow
-        label="Angle" value={keySettings.angle}
-        min={0} max={180} step={1} suffix="°"
-        onChange={(v) => onChange({ angle: v })}
-        disabled={disabled || dotsOff} dimmed={dotsOff}
-      />
+      {!stochastic && (
+        <>
+          <SliderRow
+            label="LPI" value={keySettings.lpi}
+            min={1} max={100} step={1}
+            onChange={(v) => onChange({ lpi: v })}
+            disabled={disabled || dotsOff} dimmed={dotsOff}
+          />
+          <SliderRow
+            label="Angle" value={keySettings.angle}
+            min={0} max={180} step={1} suffix="°"
+            onChange={(v) => onChange({ angle: v })}
+            disabled={disabled || dotsOff} dimmed={dotsOff}
+          />
+        </>
+      )}
       <SliderRow
         label="Min Dot" value={keySettings.minDot}
         min={0} max={0.5} step={0.01} percent

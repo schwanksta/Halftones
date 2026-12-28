@@ -59,6 +59,7 @@ export function ControlPanel({
 }: Props) {
   const disabled = !hasImage
   const mode = halftoneSettings.colorMode
+  const stochastic = halftoneSettings.pattern === 'stochastic'
 
   const setMode = (next: ColorMode) => {
     if (next === mode) return
@@ -101,7 +102,7 @@ export function ControlPanel({
       {mode !== 'grayscale' && (
         <Section id="plates" title="Plates">
           {mode === 'cmyk' && (
-            <CmykPlates settings={cmykSettings} onChange={onCMYKChange} disabled={disabled} />
+            <CmykPlates settings={cmykSettings} onChange={onCMYKChange} stochastic={stochastic} disabled={disabled} />
           )}
           {mode === 'spot' && (
             <SpotPlates
@@ -109,6 +110,7 @@ export function ControlPanel({
               onChange={onSpotChange}
               sourceImageData={sourceImageData}
               defaultLpi={halftoneSettings.lpi}
+              stochastic={stochastic}
               disabled={disabled}
               seedColors={seedColors}
               onClearSeeds={onClearSeeds}

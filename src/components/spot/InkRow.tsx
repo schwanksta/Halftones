@@ -19,6 +19,8 @@ export interface MergeOption { id: string; label: string; color: SpotColor }
 interface Props {
   color: SpotColor
   index: number
+  /** Stochastic pattern: it has no LPI or angle, so those controls are hidden. */
+  stochastic: boolean
   disabled: boolean
   globalTrap: number
   globalSmooth: boolean
@@ -46,7 +48,7 @@ interface Props {
 
 /** One spot ink (or the background layer) in the plate list. */
 export function InkRow({
-  color, index, disabled, globalTrap, globalSmooth, allColors, mergeOptions, keyEnabled, keyStrokeEnabled,
+  color, index, stochastic, disabled, globalTrap, globalSmooth, allColors, mergeOptions, keyEnabled, keyStrokeEnabled,
   onChange, onRemove, onGripDown, isDropTarget, isDragging,
   isEditing, onToggleEdit, hasEdits, onClearEdits, editsStale,
 }: Props) {
@@ -170,7 +172,7 @@ export function InkRow({
         </>
       )}
 
-      {color.renderMode === 'halftone' && (
+      {color.renderMode === 'halftone' && !stochastic && (
         <>
           <SliderRow
             label="LPI" value={color.lpi}

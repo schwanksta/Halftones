@@ -15,6 +15,8 @@ interface Props {
   /** ImageData to extract palette from (the transformed source image). */
   sourceImageData: ImageData | null
   defaultLpi: number
+  /** Stochastic pattern: it has no LPI or angle, so those controls are hidden. */
+  stochastic: boolean
   disabled: boolean
   /** LAB seed colors clicked by the user on the preview canvas. */
   seedColors: Array<[number, number, number]>
@@ -41,7 +43,7 @@ const RENDER_MODES: { value: RenderMode; label: string }[] = [
  * that apply to all of them (Separation, Edges).
  */
 export function SpotPlates({
-  settings, onChange, sourceImageData, defaultLpi, disabled,
+  settings, onChange, sourceImageData, defaultLpi, stochastic, disabled,
   seedColors, onClearSeeds, seedPickingActive, onToggleSeedPicking,
   editingColorId, onToggleEdit, hasEdits, onClearEdits, editsStale,
 }: Props) {
@@ -199,6 +201,7 @@ export function SpotPlates({
           key={color.id}
           color={color}
           index={idx}
+          stochastic={stochastic}
           disabled={disabled}
           globalTrap={settings.trap ?? 0}
           globalSmooth={settings.smoothFlat ?? false}
@@ -222,6 +225,7 @@ export function SpotPlates({
       <KeyRow
         keySettings={settings.key}
         onChange={updateKey}
+        stochastic={stochastic}
         colors={settings.colors}
         mergeOptions={mergeOptions}
         hasTransparency={hasTransparency}
